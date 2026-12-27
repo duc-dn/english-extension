@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react';
-import { Card, Typography, Button, notification, Progress, Space, Switch, Select, Tag, Segmented, Input } from 'antd';
+import { Card, Typography, Button, notification, Progress, Space, Switch, Select, Tag, Input } from 'antd';
 import { db, type Word, incrementWrongCount } from '../lib/db';
 import { 
   CheckCircle, 
@@ -12,16 +12,33 @@ import {
   Filter, 
   PenTool, 
   FileQuestion, 
-  Sparkles
+  Sparkles,
+  Link2,
+  Headphones,
+  Shuffle,
+  Gamepad2,
+  Lightbulb,
+  ArrowLeft
 } from 'lucide-react';
 import { playAudio } from '../lib/audio';
 import { useSettings } from '../lib/settings';
 import { translate } from '../lib/localization';
 import { evaluateWritingSentence, type WritingEvaluation } from '../lib/translator';
+import {
+  calculateGameXP,
+  filterWordsForGame,
+  getHintPrefix,
+  getMinWordsRequired,
+  shuffleItems,
+  type QuizMode,
+  type WordPoolFilter,
+} from '../lib/wordGames';
+import { MatchingGameBoard } from '../components/MatchingGameBoard';
+import { ScrambleGameCard } from '../components/ScrambleGameCard';
 
 const { Title, Text } = Typography;
 
-export type QuizMode = 'multiple_choice' | 'fill_in_blank' | 'ai_writing';
+export type { QuizMode };
 
 interface QuizState {
   word: Word;
@@ -73,11 +90,14 @@ export const QuizPage: React.FC = () => {
   const [timeLeft, setTimeLeft] = useState(15);
   const [timerActive, setTimerActive] = useState(true);
   const [comboStreak, setComboStreak] = useState(0);
+  const [maxCombo, setMaxCombo] = useState(0);
   const [shake, setShake] = useState(false);
+  const [hintRevealCount, setHintRevealCount] = useState(0);
 
-  // Tag filter states
+  // Tag & pool filter states
   const [allTags, setAllTags] = useState<string[]>([]);
   const [selectedTag, setSelectedTag] = useState<string>('all');
+  const [wordPool, setWordPool] = useState<WordPoolFilter>('all');
   const [isStarted, setIsStarted] = useState(false);
   const [tagWordCount, setTagWordCount] = useState(0);
 
@@ -110,17 +130,15 @@ export const QuizPage: React.FC = () => {
     fetchTags();
   }, [currentLang]);
 
-  // Update available word count for the selected tag
+  // Update available word count for the selected tag & pool
   useEffect(() => {
     const updateCount = async () => {
-      let allWords = await db.words.toArray();
-      if (selectedTag && selectedTag !== 'all') {
-        allWords = allWords.filter(w => (w.tags || []).includes(selectedTag));
-      }
-      setTagWordCount(allWords.length);
+      const allWords = await db.words.toArray();
+      const filtered = filterWordsForGame(allWords, selectedTag, wordPool);
+      setTagWordCount(filtered.length);
     };
     updateCount();
-  }, [selectedTag]);
+  }, [selectedTag, wordPool]);
 
   const generateQuizForWord = useCallback((correctWord: Word, allWords: Word[]) => {
     // Pick 3 random wrong meanings
@@ -151,6 +169,7 @@ export const QuizPage: React.FC = () => {
       aiEvaluation: null
     });
     setTypedInput('');
+    setHintRevealCount(0);
     setTimeLeft(15);
   }, []);
 
@@ -158,20 +177,21 @@ export const QuizPage: React.FC = () => {
     setLoading(true);
     let allWords = await db.words.toArray();
 
-    if (selectedTag && selectedTag !== 'all' && (!customPool || customPool.length === 0)) {
-      allWords = allWords.filter(w => (w.tags || []).includes(selectedTag));
+    if (!customPool || customPool.length === 0) {
+      allWords = filterWordsForGame(allWords, selectedTag, wordPool);
     }
     
-    const minRequired = quizMode === 'multiple_choice' ? 4 : 1;
+    const minRequired = getMinWordsRequired(quizMode);
     if (allWords.length < minRequired) {
       setQuiz(null);
       setLoading(false);
       return;
     }
 
+    const roundLimit = quizMode === 'matching' ? 6 : 10;
     const pool = customPool && customPool.length > 0
-      ? shuffle(customPool)
-      : shuffle(allWords).slice(0, Math.min(10, allWords.length));
+      ? shuffleItems(customPool)
+      : shuffleItems(allWords).slice(0, Math.min(roundLimit, allWords.length));
 
     setRoundWords(pool);
     setQuestionIndex(0);
@@ -179,6 +199,7 @@ export const QuizPage: React.FC = () => {
     setMissedInSession([]);
     setIsRoundOver(false);
     setComboStreak(0);
+    setMaxCombo(0);
     hasTimedOutRef.current = false;
     
     const fullDbWords = await db.words.toArray();
@@ -244,7 +265,11 @@ export const QuizPage: React.FC = () => {
         duration: 1.5
       });
       setCorrectCount(prev => prev + 1);
-      setComboStreak(prev => prev + 1);
+      setComboStreak(prev => {
+        const next = prev + 1;
+        setMaxCombo(m => Math.max(m, next));
+        return next;
+      });
     } else {
       incrementWrongCount(quiz.word.id);
       notification.warning({
@@ -278,7 +303,11 @@ export const QuizPage: React.FC = () => {
         duration: 1.5
       });
       setCorrectCount(prev => prev + 1);
-      setComboStreak(prev => prev + 1);
+      setComboStreak(prev => {
+        const next = prev + 1;
+        setMaxCombo(m => Math.max(m, next));
+        return next;
+      });
     } else {
       incrementWrongCount(quiz.word.id);
       notification.warning({
@@ -300,6 +329,60 @@ export const QuizPage: React.FC = () => {
       isCorrect
     });
   };
+
+  // Handle Scramble & Listen-Spell submit
+  const handleSpellingGameSubmit = (attempt: string) => {
+    if (!quiz || quiz.answered) return;
+    const cleanTyped = attempt.trim().toLowerCase();
+    const cleanTarget = quiz.word.word.trim().toLowerCase();
+    const isCorrect = cleanTyped === cleanTarget;
+
+    if (isCorrect) {
+      setCorrectCount(prev => prev + 1);
+      setComboStreak(prev => {
+        const next = prev + 1;
+        setMaxCombo(m => Math.max(m, next));
+        return next;
+      });
+    } else {
+      incrementWrongCount(quiz.word.id);
+      setMissedInSession(prev => prev.some(w => w.id === quiz.word.id) ? prev : [...prev, quiz.word]);
+      setComboStreak(0);
+      setShake(true);
+      setTimeout(() => setShake(false), 400);
+    }
+
+    setQuiz({
+      ...quiz,
+      answered: true,
+      typedAnswer: attempt,
+      isCorrect,
+    });
+  };
+
+  const handleMatchResult = useCallback((word: Word, isCorrect: boolean) => {
+    if (isCorrect) {
+      setCorrectCount(prev => prev + 1);
+      setComboStreak(prev => {
+        const next = prev + 1;
+        setMaxCombo(m => Math.max(m, next));
+        return next;
+      });
+    } else {
+      incrementWrongCount(word.id);
+      setMissedInSession(prev => prev.some(w => w.id === word.id) ? prev : [...prev, word]);
+      setComboStreak(0);
+      setShake(true);
+      setTimeout(() => setShake(false), 400);
+    }
+  }, []);
+
+  // Auto-play audio when entering Listen & Spell question
+  useEffect(() => {
+    if (isStarted && !isRoundOver && quizMode === 'listening_spell' && quiz && !quiz.answered) {
+      playAudio(quiz.word.word);
+    }
+  }, [isStarted, isRoundOver, quizMode, quiz]);
 
   // Handle AI Writing submit
   const handleAIWritingSubmit = async () => {
@@ -383,92 +466,193 @@ export const QuizPage: React.FC = () => {
   }
 
   if (!isStarted) {
-    const minWordsNeeded = quizMode === 'multiple_choice' ? 4 : 1;
+    const minWordsNeeded = getMinWordsRequired(quizMode);
     const hasEnoughWords = tagWordCount >= minWordsNeeded;
 
+    const gameCards: {
+      mode: QuizMode;
+      title: string;
+      desc: string;
+      badge: string;
+      color: string;
+      icon: React.ReactNode;
+    }[] = [
+      {
+        mode: 'matching',
+        title: currentLang === 'vi' ? 'Nối từ – Nghĩa' : 'Matching Pairs',
+        desc: currentLang === 'vi' ? 'Nối nhanh cặp từ tiếng Anh và nghĩa tiếng Việt.' : 'Pair English words with their meanings fast.',
+        badge: 'eJOY Classic',
+        color: '#10b981',
+        icon: <Link2 size={20} color="#10b981" />,
+      },
+      {
+        mode: 'scramble',
+        title: currentLang === 'vi' ? 'Ghép chữ cái' : 'Word Scramble',
+        desc: currentLang === 'vi' ? 'Sắp xếp các chữ cái xáo trộn thành từ vựng đúng.' : 'Unscramble shuffled letters into the right word.',
+        badge: 'Spelling',
+        color: '#f59e0b',
+        icon: <Shuffle size={20} color="#f59e0b" />,
+      },
+      {
+        mode: 'listening_spell',
+        title: currentLang === 'vi' ? 'Nghe & Viết từ' : 'Listen & Spell',
+        desc: currentLang === 'vi' ? 'Nghe phát âm chuẩn và gõ lại đúng chính tả.' : 'Listen to pronunciation and spell the word.',
+        badge: 'Audio',
+        color: '#1E5BD6',
+        icon: <Headphones size={20} color="#1E5BD6" />,
+      },
+      {
+        mode: 'multiple_choice',
+        title: currentLang === 'vi' ? 'Trắc nghiệm nhanh' : 'Speed Quiz',
+        desc: currentLang === 'vi' ? 'Chọn 1 trong 4 đáp án với đồng hồ đếm ngược.' : 'Pick the right meaning against the timer.',
+        badge: '4 Options',
+        color: '#4f46e5',
+        icon: <FileQuestion size={20} color="#4f46e5" />,
+      },
+      {
+        mode: 'fill_in_blank',
+        title: currentLang === 'vi' ? 'Điền vào câu' : 'Fill in Blank',
+        desc: currentLang === 'vi' ? 'Điền từ còn thiếu dựa vào câu ví dụ ngữ cảnh.' : 'Type the missing word from example context.',
+        badge: 'Context',
+        color: '#6366f1',
+        icon: <PenTool size={20} color="#6366f1" />,
+      },
+      {
+        mode: 'ai_writing',
+        title: currentLang === 'vi' ? 'Đặt câu với AI' : 'AI Writing',
+        desc: currentLang === 'vi' ? 'Viết câu với từ vựng và để AI chấm điểm chi tiết.' : 'Write sentences and get instant AI feedback.',
+        badge: 'AI ✨',
+        color: '#8b5cf6',
+        icon: <Sparkles size={20} color="#8b5cf6" />,
+      },
+    ];
+
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', animation: 'fadeIn 0.5s', padding: '16px' }}>
-        <Card 
-          className="premium-flashcard" 
-          style={{ width: 540, padding: '32px 24px', textAlign: 'center' }} 
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '100%', animation: 'fadeIn 0.5s', padding: '16px' }}>
+        <Card
+          className="premium-flashcard"
+          style={{ width: '100%', maxWidth: 680, padding: '24px 20px' }}
           bordered={false}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 18 }}>
-            {/* Glowing Icon */}
-            <div style={{ 
-              width: 64, 
-              height: 64, 
-              borderRadius: '50%', 
-              background: 'rgba(79, 70, 229, 0.1)', 
-              display: 'flex', 
-              alignItems: 'center', 
-              justifyContent: 'center'
-            }}>
-              <Award size={32} color="#4f46e5" />
-            </div>
-
-            <div>
-              <Title level={3} style={{ fontWeight: 700, color: isDark ? '#f8fafc' : '#1e293b', margin: '0 0 6px 0' }}>
-                {translate('quizIntroTitle', currentLang)}
-              </Title>
-              <Text style={{ display: 'block', fontSize: 13, color: isDark ? '#cbd5e1' : '#64748b', lineHeight: 1.5 }}>
-                {translate('quizIntroDesc', currentLang)}
-              </Text>
-            </div>
-
-            {/* Mode Selection */}
-            <div style={{ width: '100%', textAlign: 'left' }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#cbd5e1' : '#334155', marginBottom: 8 }}>
-                🎯 {currentLang === 'vi' ? 'Chọn chế độ ôn luyện:' : 'Select Practice Mode:'}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div style={{
+                width: 52,
+                height: 52,
+                borderRadius: 16,
+                background: 'linear-gradient(135deg, rgba(79, 70, 229, 0.16), rgba(16, 185, 129, 0.16))',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}>
+                <Gamepad2 size={28} color="#4f46e5" />
               </div>
-              <Segmented
-                block
-                value={quizMode}
-                onChange={(val) => setQuizMode(val as QuizMode)}
-                options={[
-                  { label: currentLang === 'vi' ? 'Trắc nghiệm' : 'Multiple Choice', value: 'multiple_choice', icon: <FileQuestion size={14} /> },
-                  { label: currentLang === 'vi' ? 'Điền từ khuyết' : 'Fill Blank', value: 'fill_in_blank', icon: <PenTool size={14} /> },
-                  { label: currentLang === 'vi' ? 'Luyện viết AI ✨' : 'AI Writing ✨', value: 'ai_writing', icon: <Sparkles size={14} /> },
-                ]}
-                style={{ marginBottom: 12, padding: 4, borderRadius: 12 }}
-              />
+              <div>
+                <Title level={3} style={{ fontWeight: 700, color: isDark ? '#f8fafc' : '#1e293b', margin: 0 }}>
+                  {currentLang === 'vi' ? 'Trò chơi học từ vựng (Word Games)' : 'Word Games Arcade'}
+                </Title>
+                <Text style={{ fontSize: 13, color: isDark ? '#cbd5e1' : '#64748b' }}>
+                  {currentLang === 'vi'
+                    ? 'Chọn mini-game yêu thích để ghi nhớ từ vựng chủ động & tích lũy XP.'
+                    : 'Pick a mini-game to actively practice vocabulary and earn XP.'}
+                </Text>
+              </div>
             </div>
 
-            {/* Options Box */}
-            <div style={{ 
-              width: '100%', 
-              background: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0,0,0,0.02)', 
-              padding: '16px', 
-              borderRadius: 16, 
-              border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0,0,0,0.04)', 
-              display: 'flex', 
-              flexDirection: 'column', 
-              gap: 12, 
-              textAlign: 'left' 
+            {/* 6 Game Cards Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
+              {gameCards.map((card) => {
+                const selected = quizMode === card.mode;
+                return (
+                  <button
+                    key={card.mode}
+                    type="button"
+                    onClick={() => setQuizMode(card.mode)}
+                    style={{
+                      textAlign: 'left',
+                      padding: '12px 14px',
+                      borderRadius: 14,
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease',
+                      background: selected
+                        ? isDark ? 'rgba(79, 70, 229, 0.2)' : 'rgba(79, 70, 229, 0.08)'
+                        : isDark ? 'rgba(255, 255, 255, 0.03)' : '#f8fafc',
+                      border: selected
+                        ? `1.5px solid ${card.color}`
+                        : isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #e2e8f0',
+                      boxShadow: selected ? `0 4px 12px ${card.color}25` : 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <div style={{ padding: 6, borderRadius: 10, background: `${card.color}18`, display: 'inline-flex' }}>
+                        {card.icon}
+                      </div>
+                      <Tag style={{ margin: 0, borderRadius: 8, fontSize: 11, fontWeight: 600 }} color={selected ? 'purple' : 'default'}>
+                        {card.badge}
+                      </Tag>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: 14, color: isDark ? '#f8fafc' : '#1e293b', marginBottom: 4 }}>
+                      {card.title}
+                    </div>
+                    <div style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b', lineHeight: 1.4 }}>
+                      {card.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Pool & Tag Options Box */}
+            <div style={{
+              width: '100%',
+              background: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0,0,0,0.02)',
+              padding: '14px 16px',
+              borderRadius: 16,
+              border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid rgba(0,0,0,0.04)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
             }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontWeight: 600, color: isDark ? '#cbd5e1' : '#475569', fontSize: 13 }}>
+                  {currentLang === 'vi' ? 'Nguồn từ vựng:' : 'Word Pool:'}
+                </span>
+                <Select
+                  value={wordPool}
+                  onChange={(val) => setWordPool(val as WordPoolFilter)}
+                  style={{ width: 200 }}
+                  options={[
+                    { value: 'all', label: currentLang === 'vi' ? 'Tất cả từ vựng' : 'All Words' },
+                    { value: 'due', label: currentLang === 'vi' ? 'Từ đến hạn ôn (SRS)' : 'Due for Review (SRS)' },
+                    { value: 'missed', label: currentLang === 'vi' ? 'Từ hay làm sai' : 'Frequently Missed' },
+                  ]}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontWeight: 600, color: isDark ? '#cbd5e1' : '#475569', fontSize: 13 }}>{translate('reviewSelectorLabel', currentLang)}</span>
-                <Select 
-                  value={selectedTag} 
-                  onChange={setSelectedTag} 
-                  style={{ width: 180 }} 
+                <Select
+                  value={selectedTag}
+                  onChange={setSelectedTag}
+                  style={{ width: 200 }}
                   options={[
                     { value: 'all', label: translate('reviewSelectorAll', currentLang) },
                     ...allTags.map(t => ({ value: t, label: `#${t}` }))
-                  ]} 
+                  ]}
                 />
               </div>
 
               {quizMode === 'multiple_choice' && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 600, color: '#475569', fontSize: 13 }}>{translate('quizOptionTimer', currentLang)}</span>
+                  <span style={{ fontWeight: 600, color: isDark ? '#cbd5e1' : '#475569', fontSize: 13 }}>{translate('quizOptionTimer', currentLang)}</span>
                   <Switch checked={timerActive} onChange={checked => { setTimerActive(checked); if (checked) setTimeLeft(15); }} size="small" />
                 </div>
               )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 600, color: '#475569', fontSize: 13 }}>{translate('quizOptionWordsAvailable', currentLang)}</span>
-                <Tag color={hasEnoughWords ? "success" : "error"} style={{ fontSize: 13, borderRadius: 8, padding: '2px 8px', fontWeight: 700 }}>
+                <span style={{ fontWeight: 600, color: isDark ? '#cbd5e1' : '#475569', fontSize: 13 }}>{translate('quizOptionWordsAvailable', currentLang)}</span>
+                <Tag color={hasEnoughWords ? 'success' : 'error'} style={{ fontSize: 13, borderRadius: 8, padding: '2px 8px', fontWeight: 700, margin: 0 }}>
                   {tagWordCount} {currentLang === 'vi' ? 'từ vựng' : 'words'}
                 </Tag>
               </div>
@@ -477,34 +661,34 @@ export const QuizPage: React.FC = () => {
             {!hasEnoughWords && (
               <div className="quiz-warning-alert">
                 <span className="quiz-warning-text">
-                  ⚠️ {currentLang === 'vi' ? `Cần ít nhất ${minWordsNeeded} từ vựng để bắt đầu chế độ này!` : `Requires at least ${minWordsNeeded} words for this mode!`}
+                  ⚠️ {currentLang === 'vi' ? `Cần ít nhất ${minWordsNeeded} từ vựng để bắt đầu trò chơi này!` : `Requires at least ${minWordsNeeded} words for this game!`}
                 </span>
               </div>
             )}
 
-            <Button 
-              type="primary" 
+            <Button
+              type="primary"
               disabled={!hasEnoughWords}
               onClick={async () => {
                 await startNewRound();
                 setIsStarted(true);
               }}
-              style={hasEnoughWords ? { 
+              style={hasEnoughWords ? {
                 width: '100%',
-                borderRadius: 8, 
-                fontWeight: 600, 
-                background: '#4f46e5', 
-                border: 'none', 
-                height: 38,
-                fontSize: 14,
-                boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
+                borderRadius: 10,
+                fontWeight: 600,
+                background: 'linear-gradient(135deg, #4f46e5, #6366f1)',
+                border: 'none',
+                height: 42,
+                fontSize: 15,
+                boxShadow: '0 4px 12px rgba(79, 70, 229, 0.25)',
                 color: '#ffffff'
               } : {
                 width: '100%',
-                borderRadius: 8, 
-                fontWeight: 600, 
-                height: 38,
-                fontSize: 14
+                borderRadius: 10,
+                fontWeight: 600,
+                height: 42,
+                fontSize: 15
               }}
             >
               {translate('btnStartQuiz', currentLang)} 🚀
@@ -528,27 +712,39 @@ export const QuizPage: React.FC = () => {
     }
 
     if (isRoundOver) {
-      const accuracy = Math.round((correctCount / roundWords.length) * 100) || 0;
+      const accuracy = Math.round((correctCount / Math.max(roundWords.length, 1)) * 100);
+      const earnedXP = calculateGameXP(correctCount, roundWords.length, maxCombo);
       return (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', width: '100%', animation: 'fadeIn 0.5s' }}>
           <div style={{ padding: 18, background: 'rgba(79, 70, 229, 0.1)', borderRadius: '50%', marginBottom: 16 }}>
             <Award size={40} color="#4f46e5" />
           </div>
-          <Title level={2} style={{ fontWeight: 700, margin: 0 }}>
+          <Title level={2} style={{ fontWeight: 700, margin: 0, color: isDark ? '#f8fafc' : '#1e293b' }}>
             {translate('quizResultTitle', currentLang)}
           </Title>
-          <Text style={{ fontSize: 15, color: '#64748b', marginTop: 8, marginBottom: 24 }}>
+          <Text style={{ fontSize: 15, color: isDark ? '#94a3b8' : '#64748b', marginTop: 8, marginBottom: 20 }}>
             {translate('quizResultDesc', currentLang)}
           </Text>
+
+          <Space size="middle" style={{ marginBottom: 20 }}>
+            <Tag color="gold" style={{ fontSize: 14, padding: '4px 12px', borderRadius: 12, fontWeight: 700 }}>
+              ⚡ +{earnedXP} XP
+            </Tag>
+            {maxCombo >= 2 && (
+              <Tag color="orange" style={{ fontSize: 14, padding: '4px 12px', borderRadius: 12, fontWeight: 700 }}>
+                🔥 {maxCombo}x Max Combo
+              </Tag>
+            )}
+          </Space>
 
           <div style={{ marginBottom: 24, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <Progress 
               type="circle" 
-              percent={accuracy} 
+              percent={Math.min(100, accuracy)} 
               strokeColor={{ '0%': '#10b981', '100%': '#3b82f6' }}
               width={120}
             />
-            <Text strong style={{ fontSize: 18, marginTop: 16, color: '#1e293b' }}>
+            <Text strong style={{ fontSize: 18, marginTop: 16, color: isDark ? '#f8fafc' : '#1e293b' }}>
               {translate('quizScore', currentLang, { score: correctCount, total: roundWords.length })}
             </Text>
           </div>
@@ -591,6 +787,18 @@ export const QuizPage: React.FC = () => {
             </Button>
           </Space>
         </div>
+      );
+    }
+
+    if (quizMode === 'matching') {
+      return (
+        <MatchingGameBoard
+          words={roundWords}
+          isDark={isDark}
+          lang={currentLang}
+          onMatchResult={handleMatchResult}
+          onComplete={() => setIsRoundOver(true)}
+        />
       );
     }
 
@@ -826,6 +1034,103 @@ export const QuizPage: React.FC = () => {
             </div>
           )}
 
+          {/* Mode 4: Word Scramble */}
+          {quizMode === 'scramble' && (
+            <ScrambleGameCard
+              word={quiz.word}
+              answered={quiz.answered}
+              isCorrect={quiz.isCorrect}
+              isDark={isDark}
+              lang={currentLang}
+              onSubmit={handleSpellingGameSubmit}
+            />
+          )}
+
+          {/* Mode 5: Listen & Spell */}
+          {quizMode === 'listening_spell' && (
+            <div style={{ padding: '0 32px' }}>
+              <div style={{ display: 'inline-flex', padding: 14, borderRadius: '50%', background: 'rgba(14, 165, 233, 0.12)', marginBottom: 12 }}>
+                <Headphones size={28} color="#1E5BD6" />
+              </div>
+              <Title level={4} style={{ color: isDark ? '#f8fafc' : '#1e293b', marginBottom: 4 }}>
+                {currentLang === 'vi' ? 'Nghe phát âm & Viết lại từ' : 'Listen & Spell the Word'}
+              </Title>
+              <Text style={{ fontSize: 13.5, color: isDark ? '#cbd5e1' : '#64748b' }}>
+                {currentLang === 'vi' ? 'Nghĩa:' : 'Meaning:'} <strong style={{ color: '#8b5cf6' }}>{quiz.word.meaning}</strong>
+              </Text>
+
+              <div style={{ margin: '18px 0', display: 'flex', justifyContent: 'center', gap: 10 }}>
+                <Button
+                  type="primary"
+                  shape="round"
+                  icon={<Volume2 size={16} />}
+                  onClick={() => playAudio(quiz.word.word)}
+                  style={{ background: '#1E5BD6', borderColor: '#1E5BD6' }}
+                >
+                  {currentLang === 'vi' ? 'Nghe lại' : 'Replay Audio'}
+                </Button>
+                {!quiz.answered && (
+                  <Button
+                    shape="round"
+                    icon={<Lightbulb size={15} />}
+                    onClick={() => setHintRevealCount((c) => c + 1)}
+                    disabled={hintRevealCount >= quiz.word.word.length}
+                  >
+                    {currentLang === 'vi' ? 'Gợi ý chữ' : 'Hint'}
+                  </Button>
+                )}
+              </div>
+
+              {hintRevealCount > 0 && !quiz.answered && (
+                <div style={{ marginBottom: 12, fontSize: 15, fontWeight: 700, letterSpacing: 3, color: '#f59e0b' }}>
+                  {getHintPrefix(quiz.word.word, hintRevealCount)}
+                  {'_'.repeat(Math.max(0, quiz.word.word.length - hintRevealCount))}
+                </div>
+              )}
+
+              {!quiz.answered ? (
+                <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                  <Input
+                    placeholder={currentLang === 'vi' ? 'Gõ từ bạn nghe được...' : 'Type the word you heard...'}
+                    value={typedInput}
+                    onChange={(e) => setTypedInput(e.target.value)}
+                    onPressEnter={() => typedInput.trim() && handleSpellingGameSubmit(typedInput)}
+                    style={{ borderRadius: 8, fontSize: 14 }}
+                    autoFocus
+                  />
+                  <Button
+                    type="primary"
+                    onClick={() => handleSpellingGameSubmit(typedInput)}
+                    disabled={!typedInput.trim()}
+                    style={{ borderRadius: 8, background: '#4f46e5', fontWeight: 600 }}
+                  >
+                    {currentLang === 'vi' ? 'Kiểm tra' : 'Check'}
+                  </Button>
+                </div>
+              ) : (
+                <div style={{
+                  marginTop: 16,
+                  padding: '12px 16px',
+                  borderRadius: 12,
+                  background: quiz.isCorrect ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                  border: `1px solid ${quiz.isCorrect ? '#10b981' : '#ef4444'}`,
+                  textAlign: 'center'
+                }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: quiz.isCorrect ? '#10b981' : '#ef4444' }}>
+                    {quiz.isCorrect
+                      ? (currentLang === 'vi' ? '🎉 Chính xác!' : '🎉 Correct!')
+                      : `${currentLang === 'vi' ? 'Đáp án đúng:' : 'Correct word:'} "${quiz.word.word}"`}
+                  </div>
+                  {quiz.word.phonetic && (
+                    <div style={{ marginTop: 4, fontSize: 13, color: isDark ? '#cbd5e1' : '#64748b' }}>
+                      {quiz.word.phonetic}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Next Question Button */}
           {quiz.answered && (
             <div style={{ marginTop: 24, animation: 'fadeIn 0.3s' }}>
@@ -868,6 +1173,16 @@ export const QuizPage: React.FC = () => {
         )}
 
         <Space align="center" size="small">
+          {isStarted && (
+            <Button
+              size="small"
+              icon={<ArrowLeft size={14} />}
+              onClick={() => setIsStarted(false)}
+              style={{ borderRadius: 10 }}
+            >
+              {currentLang === 'vi' ? 'Đổi game' : 'Games'}
+            </Button>
+          )}
           <Filter size={15} color="#64748b" />
           <Tag color="purple" style={{ margin: 0, borderRadius: 12, fontWeight: 600 }}>
             {selectedTag === 'all' ? translate('quizTagPlaceholder', currentLang) : `#${selectedTag}`}

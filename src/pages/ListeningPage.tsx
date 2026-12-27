@@ -336,7 +336,7 @@ export const ListeningPage: React.FC = () => {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h2 style={{ margin: 0, fontWeight: 800, fontSize: 24, display: 'flex', alignItems: 'center', gap: 10, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            <Headphones size={26} color="#0284c7" />
+            <Headphones size={26} color="#1E5BD6" />
             {translate('listeningTitle', currentLang)}
             {streak > 0 && (
               <Tag color="#ea580c" style={{ borderRadius: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -458,7 +458,7 @@ export const ListeningPage: React.FC = () => {
             <Progress
               percent={Math.round(((currentIndex + 1) / playlist.length) * 100)}
               showInfo={false}
-              strokeColor="#0284c7"
+              strokeColor="#1E5BD6"
               style={{ width: 140, margin: 0 }}
             />
           </div>
@@ -484,7 +484,7 @@ export const ListeningPage: React.FC = () => {
                   width: 58,
                   height: 58,
                   borderRadius: '50%',
-                  background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                  background: 'linear-gradient(135deg, #1E5BD6 0%, #0369a1 100%)',
                   border: 'none',
                   color: '#ffffff',
                   display: 'flex',
@@ -561,7 +561,7 @@ export const ListeningPage: React.FC = () => {
                       fontWeight: 700,
                       height: 38,
                       padding: '0 22px',
-                      background: '#0284c7'
+                      background: '#1E5BD6'
                     }}
                   >
                     {translate('listeningCheckBtn', currentLang)}
@@ -712,7 +712,7 @@ export const ListeningPage: React.FC = () => {
                         borderRadius: 10,
                         background: hasCheckedPuzzle 
                           ? (puzzleCorrect ? '#22c55e' : '#ef4444')
-                          : (isDark ? '#334155' : '#0284c7'),
+                          : (isDark ? '#334155' : '#1E5BD6'),
                         color: '#ffffff',
                         fontWeight: 700,
                         fontSize: 15,
@@ -763,7 +763,7 @@ export const ListeningPage: React.FC = () => {
                       fontWeight: 700,
                       height: 38,
                       padding: '0 22px',
-                      background: '#0284c7'
+                      background: '#1E5BD6'
                     }}
                   >
                     {translate('grammarSubmitAnswer', currentLang)}

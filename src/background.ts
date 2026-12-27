@@ -1,7 +1,8 @@
-import { addWord, getLearningWords, markWordMastered } from './lib/db';
+import { addWord, getLearningWords, markWordMastered, logWritingMistakes } from './lib/db';
+import { setCompanionTransport } from './lib/chatgptCompanion';
 import { syncToGithub } from './lib/github';
 import { subscribeToSettings } from './lib/settings';
-import { polishWritingWithAI } from './lib/translator';
+import { polishWritingWithAI, translateSentence } from './lib/translator';
 import { checkAndNotifyPendingTodos, updateChromeExtensionBadge } from './lib/todo';
 import { closeSidePanel } from './lib/sidePanel';
 
@@ -89,6 +90,11 @@ async function requestChatGPTCompanion(request: { path: string; body?: unknown; 
   if (!response.ok) throw new Error(result.error || `Companion HTTP ${response.status}`);
   return result;
 }
+
+setCompanionTransport({
+  start: startChatGPTCompanion,
+  request: requestChatGPTCompanion,
+});
 
 async function setupProxyHeaderRules() {
   if (typeof chrome !== 'undefined' && chrome.declarativeNetRequest) {
@@ -353,12 +359,13 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === 'SAVE_WORD') {
-    const { word, meaning, phonetic, example, contextSentence, sourceUrl, sourceTitle } = request.payload;
+    const { word, meaning, phonetic, partOfSpeech, example, contextSentence, sourceUrl, sourceTitle } = request.payload;
     
     // Save to IndexedDB
     addWord({
       word: word,
       phonetic: phonetic || '',
+      partOfSpeech: partOfSpeech || undefined,
       meaning: meaning || 'Chưa dịch được',
       example: example || '',
       contextSentence: contextSentence || example || '',
@@ -437,9 +444,29 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === 'POLISH_WRITING') {
-    const { text, tone, customInstruction } = request.payload;
-    polishWritingWithAI(text, tone, customInstruction)
+    const { text, tone, customInstruction, mode } = request.payload;
+    polishWritingWithAI(text, tone, customInstruction, undefined, mode)
       .then((result) => sendResponse({ ok: true, result }))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (request.action === 'TRANSLATE_BILINGUAL_BLOCK') {
+    const text = String(request.payload?.text || '').trim();
+    if (!text) {
+      sendResponse({ ok: false, error: 'Empty text' });
+      return true;
+    }
+    translateSentence(text)
+      .then((translated) => sendResponse({ ok: true, translated }))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (request.action === 'LOG_WRITING_MISTAKES') {
+    const items = Array.isArray(request.payload?.items) ? request.payload.items : [];
+    logWritingMistakes(items)
+      .then((count) => sendResponse({ ok: true, count }))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
   }

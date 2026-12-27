@@ -1,25 +1,28 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Table, Button, Tag, Space, Modal, Form, Input, message, Tooltip, Typography, Select, Checkbox, Spin } from 'antd';
-import { Plus, Trash2, Wand2, Volume2, Pencil, Download, Upload, Mic, ExternalLink, Sparkles, BookOpen } from 'lucide-react';
-import { db, addWord, type Word, deleteWord, updateWord, importWords, DuplicateWordError } from '../lib/db';
+import { Table, Button, Tag, Space, Modal, Form, Input, message, Tooltip, Typography, Select, Checkbox, Spin, Drawer } from 'antd';
+import { Plus, Trash2, Wand2, Volume2, Pencil, Download, Upload, Mic, ExternalLink, Sparkles, BookOpen, Eye, CheckCircle2, Calendar } from 'lucide-react';
+import { db, addWord, type Word, deleteWord, updateWord, importWords, markWordMastered, DuplicateWordError } from '../lib/db';
 import { buildVocabularyCsv, parseVocabularyCsv } from '../lib/vocabularyCsv';
-import { fetchBasicMeaning, generateVocabularyByTopicWithAI, type AIGeneratedWord } from '../lib/translator';
+import { fetchBasicMeaning, generateVocabularyByTopicWithAI, classifyWordsPartOfSpeechWithAI, type AIGeneratedWord } from '../lib/translator';
 import { playAudio } from '../lib/audio';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useSettings } from '../lib/settings';
 import { translate } from '../lib/localization';
 import { VoiceRecognitionService, evaluatePronunciation, type PronunciationScore } from '../lib/speechRecognition';
+import { PART_OF_SPEECH_LIST, formatPartOfSpeech, normalizePartOfSpeech } from '../lib/partOfSpeech';
 
-const { Paragraph } = Typography;
+const { Text } = Typography;
 const EMPTY_WORDS: Word[] = [];
 
 export const VocabularyManager: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingWord, setEditingWord] = useState<Word | null>(null);
+  const [detailWord, setDetailWord] = useState<Word | null>(null);
   const [form] = Form.useForm();
   const [editForm] = Form.useForm();
   const [isAutoFilling, setIsAutoFilling] = useState(false);
+  const [isBackfillingPos, setIsBackfillingPos] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -89,6 +92,7 @@ export const VocabularyManager: React.FC = () => {
 
   const [searchText, setSearchText] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedPos, setSelectedPos] = useState<string | undefined>(undefined);
   const [selectedStatus, setSelectedStatus] = useState<string | undefined>(undefined);
   const [sortBy, setSortBy] = useState<'created_desc' | 'created_asc' | 'alpha_asc' | 'alpha_desc' | 'review_asc'>('created_desc');
 
@@ -97,6 +101,50 @@ export const VocabularyManager: React.FC = () => {
     words.forEach(w => (w.tags || []).forEach(t => tags.add(t)));
     return Array.from(tags).sort();
   }, [words]);
+
+  const wordsMissingPos = useMemo(
+    () => words.filter(w => !normalizePartOfSpeech(w.partOfSpeech, w.tags)),
+    [words]
+  );
+
+  const handleBackfillPartOfSpeech = async () => {
+    if (wordsMissingPos.length === 0) return;
+    setIsBackfillingPos(true);
+    let updatedCount = 0;
+    try {
+      const BATCH_SIZE = 25;
+      for (let i = 0; i < wordsMissingPos.length; i += BATCH_SIZE) {
+        const batch = wordsMissingPos.slice(i, i + BATCH_SIZE);
+        const map = await classifyWordsPartOfSpeechWithAI(
+          batch.map(w => ({ id: w.id, word: w.word, meaning: w.meaning, example: w.example }))
+        );
+        for (const w of batch) {
+          const normalized = normalizePartOfSpeech(map[w.id]);
+          if (normalized) {
+            await updateWord(w.id, { partOfSpeech: normalized });
+            updatedCount++;
+          }
+        }
+      }
+      if (updatedCount > 0) {
+        message.success(
+          currentLang === 'vi'
+            ? `Đã tự động điền loại từ cho ${updatedCount} từ vựng.`
+            : `Auto-filled part of speech for ${updatedCount} words.`
+        );
+      } else {
+        message.warning(
+          currentLang === 'vi'
+            ? 'Không thể xác định loại từ. Hãy kiểm tra kết nối AI.'
+            : 'Could not classify words. Check your AI provider.'
+        );
+      }
+    } catch (err: any) {
+      message.error(err?.message || (currentLang === 'vi' ? 'Lỗi khi tự động điền loại từ.' : 'Failed to classify part of speech.'));
+    } finally {
+      setIsBackfillingPos(false);
+    }
+  };
 
   const filteredWords = useMemo(() => {
     const list = words.filter(word => {
@@ -107,13 +155,16 @@ export const VocabularyManager: React.FC = () => {
       
       const matchesTags = selectedTags.length === 0 || 
         selectedTags.every(t => (word.tags || []).includes(t));
+
+      const matchesPos = !selectedPos ||
+        normalizePartOfSpeech(word.partOfSpeech, word.tags) === selectedPos;
         
       const matchesStatus = !selectedStatus || 
         (selectedStatus === 'new' && (word.status === 'new' || !word.status)) ||
         (selectedStatus === 'learning' && (word.status === 'learning' || word.status === 'reviewing')) ||
         (selectedStatus === 'mastered' && word.status === 'mastered');
         
-      return matchesSearch && matchesTags && matchesStatus;
+      return matchesSearch && matchesTags && matchesPos && matchesStatus;
     });
 
     return [...list].sort((a, b) => {
@@ -139,7 +190,7 @@ export const VocabularyManager: React.FC = () => {
       }
       return timeB - timeA;
     });
-  }, [words, searchText, selectedTags, selectedStatus, sortBy]);
+  }, [words, searchText, selectedTags, selectedPos, selectedStatus, sortBy]);
 
   const handleExport = () => {
     const csv = buildVocabularyCsv(words);
@@ -243,12 +294,13 @@ export const VocabularyManager: React.FC = () => {
     }
   };
 
-  const handleAddWord = async (values: { word: string; phonetic?: string; meaning: string; description?: string; example: string; tags: string }) => {
+  const handleAddWord = async (values: { word: string; phonetic?: string; partOfSpeech?: string; meaning: string; description?: string; example: string; tags: string }) => {
     try {
       const tagList = values.tags ? values.tags.split(',').map(t => t.trim()) : [];
       await addWord({
         word: values.word,
         phonetic: values.phonetic || '',
+        partOfSpeech: values.partOfSpeech || undefined,
         meaning: values.meaning,
         description: values.description || '',
         example: values.example || '',
@@ -264,13 +316,14 @@ export const VocabularyManager: React.FC = () => {
     }
   };
 
-  const handleEditWord = async (values: { word: string; phonetic?: string; meaning: string; description?: string; example: string; tags: string }) => {
+  const handleEditWord = async (values: { word: string; phonetic?: string; partOfSpeech?: string; meaning: string; description?: string; example: string; tags: string }) => {
     if (!editingWord) return;
     try {
       const tagList = values.tags ? values.tags.split(',').map(t => t.trim()) : [];
       await updateWord(editingWord.id, {
         word: values.word,
         phonetic: values.phonetic || '',
+        partOfSpeech: values.partOfSpeech || undefined,
         meaning: values.meaning,
         description: values.description || '',
         example: values.example || '',
@@ -292,6 +345,7 @@ export const VocabularyManager: React.FC = () => {
     editForm.setFieldsValue({
       word: record.word,
       phonetic: record.phonetic,
+      partOfSpeech: normalizePartOfSpeech(record.partOfSpeech, record.tags) || undefined,
       meaning: record.meaning,
       description: record.description || '',
       example: record.example,
@@ -340,8 +394,10 @@ export const VocabularyManager: React.FC = () => {
           return `${part}${defs}`;
         }).join('\n');
 
+        const detectedPos = normalizePartOfSpeech(result.meanings?.[0]?.partOfSpeech) || undefined;
         form.setFieldsValue({
           phonetic: result.phonetic || '',
+          partOfSpeech: detectedPos,
           meaning: result.vietnameseMeaning || def?.definition || '',
           description: otherMeanings || '',
           example: def?.example || '',
@@ -363,250 +419,183 @@ export const VocabularyManager: React.FC = () => {
       title: translate('tableWord', currentLang),
       dataIndex: 'word',
       key: 'word',
-      width: '17%',
+      width: '28%',
       sorter: (a: Word, b: Word) => a.word.localeCompare(b.word),
-      render: (text: string, record: Word) => (
+      render: (text: string, record: Word) => {
+        const pos = formatPartOfSpeech(record.partOfSpeech, record.tags, currentLang);
+        return (
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span 
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span
               className="font-lexical"
-              style={{ fontSize: 16, fontWeight: 700, color: isDark ? '#f8fafc' : '#0f172a' }}
+              style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--text-primary)' }}
             >
               {text}
             </span>
-            <Button 
-              type="text" 
-              size="small" 
-              icon={<Volume2 size={14} color="#4f46e5" />} 
-              onClick={() => playAudio(text)} 
+            <Button
+              type="text"
+              size="small"
+              icon={<Volume2 size={14} color="var(--primary)" />}
+              onClick={(e) => { e.stopPropagation(); playAudio(text); }}
               title="Phát âm"
-              style={{ 
-                padding: 0, 
-                minWidth: 'auto', 
-                height: 24, 
-                width: 24, 
-                background: isDark ? 'rgba(79, 70, 229, 0.18)' : 'rgba(79, 70, 229, 0.08)', 
+              style={{
+                padding: 0,
+                minWidth: 'auto',
+                height: 24,
+                width: 24,
+                background: 'var(--surface-subtle)',
                 borderRadius: '50%',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
               }}
             />
-            <Button 
-              type="text" 
-              size="small" 
-              icon={<Mic size={14} color={speakingWord === text && isListening ? '#ef4444' : '#4f46e5'} />} 
-              onClick={() => handleTestPronunciation(text)} 
+            <Button
+              type="text"
+              size="small"
+              icon={<Mic size={14} color={speakingWord === text && isListening ? 'var(--accent-rose)' : 'var(--text-secondary)'} />}
+              onClick={(e) => { e.stopPropagation(); handleTestPronunciation(text); }}
               title="Luyện phát âm"
-              style={{ 
-                padding: 0, 
-                minWidth: 'auto', 
-                height: 24, 
-                width: 24, 
-                background: speakingWord === text && isListening 
-                  ? (isDark ? 'rgba(239, 68, 68, 0.25)' : '#fee2e2') 
-                  : (isDark ? 'rgba(79, 70, 229, 0.18)' : 'rgba(79, 70, 229, 0.08)'), 
+              style={{
+                padding: 0,
+                minWidth: 'auto',
+                height: 24,
+                width: 24,
+                background: speakingWord === text && isListening
+                  ? 'var(--accent-rose-light)'
+                  : 'var(--surface-subtle)',
                 borderRadius: '50%',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
               }}
             />
-          </div>
-
-          {speakingWord === text && speakingResult && (
-            <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: speakingResult.matched ? '#10b981' : '#ef4444' }}>
-              🎯 {speakingResult.score}% ({speakingResult.transcript})
-            </div>
-          )}
-
-          {record.phonetic && <div style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b', fontStyle: 'italic', marginTop: 2 }}>{record.phonetic}</div>}
-          {record.status && (
-            <div style={{ marginTop: 6 }}>
+            {pos && (
+              <Tag
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  borderRadius: 6,
+                  padding: '0 6px',
+                  margin: 0,
+                  background: 'var(--primary-light)',
+                  color: 'var(--primary)',
+                  border: 'none',
+                }}
+              >
+                {pos.label}
+              </Tag>
+            )}
+            {record.status && (
               <Tag color={
-                record.status === 'mastered' ? 'success' : 
-                record.status === 'reviewing' ? 'processing' : 
+                record.status === 'mastered' ? 'success' :
+                record.status === 'reviewing' ? 'processing' :
                 record.status === 'learning' ? 'warning' : 'default'
-              } style={{ fontSize: 10, borderRadius: 8, padding: '0 6px' }}>
-                {record.status === 'mastered' ? translate('statusMastered', currentLang) : 
+              } style={{ fontSize: 10, borderRadius: 6, padding: '0 6px', margin: 0 }}>
+                {record.status === 'mastered' ? translate('statusMastered', currentLang) :
                  record.status === 'reviewing' ? translate('statusReviewing', currentLang) :
                  record.status === 'learning' ? translate('statusLearning', currentLang) : translate('statusNew', currentLang)}
               </Tag>
+            )}
+          </div>
+
+          {speakingWord === text && speakingResult && (
+            <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: speakingResult.matched ? '#059669' : '#DC2626' }}>
+              {speakingResult.score}% ({speakingResult.transcript})
+            </div>
+          )}
+
+          {record.phonetic && (
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', fontStyle: 'italic', marginTop: 2 }}>
+              {record.phonetic}
             </div>
           )}
         </div>
-      ),
+      );},
     },
     {
       title: translate('tableMeaning', currentLang),
       key: 'meaning_details',
-      width: '21%',
+      width: '40%',
       render: (_: unknown, record: Word) => (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <strong style={{ fontSize: 14, color: isDark ? '#818cf8' : '#4f46e5', fontWeight: 600 }}>{record.meaning}</strong>
-          {record.description && (
-            <div style={{ 
-              fontSize: 13, 
-              color: isDark ? '#cbd5e1' : '#64748b', 
-              whiteSpace: 'pre-wrap', 
-              background: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0,0,0,0.02)', 
-              padding: '6px 10px', 
-              borderRadius: 8, 
-              borderLeft: isDark ? '2px solid rgba(255, 255, 255, 0.12)' : '2px solid #cbd5e1',
-              marginTop: 2
-            }}>
-              {record.description}
-            </div>
-          )}
+        <div
+          style={{
+            fontSize: 14,
+            color: isDark ? '#e2e8f0' : '#334155',
+            fontWeight: 500,
+            display: '-webkit-box',
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: 'vertical',
+            overflow: 'hidden',
+            lineHeight: 1.45,
+          }}
+        >
+          {record.meaning}
         </div>
       ),
-    },
-    {
-      title: currentLang === 'vi' ? 'Ngữ cảnh & Ví dụ' : 'Context & Example',
-      key: 'context_example',
-      width: '23%',
-      render: (_: unknown, record: Word) => {
-        const text = record.contextSentence || record.example;
-        return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {text ? (
-              <div style={{ 
-                fontSize: 13, 
-                fontStyle: 'italic', 
-                color: isDark ? '#cbd5e1' : '#475569', 
-                lineHeight: 1.5,
-                position: 'relative',
-                paddingLeft: 10,
-                borderLeft: '2px solid #8b5cf6'
-              }}>
-                <Paragraph 
-                  ellipsis={{ 
-                    rows: 2, 
-                    expandable: true, 
-                    symbol: currentLang === 'vi' ? 'xem thêm' : 'more' 
-                  }}
-                  style={{ 
-                    margin: 0, 
-                    color: 'inherit', 
-                    fontStyle: 'inherit',
-                    fontSize: 'inherit'
-                  }}
-                >
-                  "{text}"
-                </Paragraph>
-              </div>
-            ) : (
-              <span style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 12 }}>{translate('noExample', currentLang)}</span>
-            )}
-
-            {record.sourceUrl && (
-              <div style={{ fontSize: 11, color: '#64748b', display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
-                <ExternalLink size={10} />
-                <a href={record.sourceUrl} target="_blank" rel="noreferrer" style={{ color: '#2563eb', maxWidth: '90%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {record.sourceTitle || record.sourceUrl}
-                </a>
-              </div>
-            )}
-          </div>
-        );
-      },
     },
     {
       title: translate('tableTags', currentLang),
       dataIndex: 'tags',
       key: 'tags',
-      width: '9%',
+      width: '18%',
       render: (tags: string[]) => (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-          {tags.map(tag => {
-            let color = tag.length > 5 ? 'geekblue' : 'green';
-            if (tag === 'it' || tag === 'tech') color = 'purple';
-            return (
-              <Tag color={color} key={tag} style={{ margin: 0, borderRadius: 10, fontSize: 11 }}>
-                #{tag}
-              </Tag>
-            );
-          })}
-        </div>
+        <Space wrap size={[4, 4]}>
+          {(tags || []).slice(0, 2).map((tag) => (
+            <Tag
+              key={tag}
+              style={{
+                background: isDark ? 'rgba(79, 70, 229, 0.2)' : 'rgba(79, 70, 229, 0.08)',
+                color: isDark ? '#a5b4fc' : '#4f46e5',
+                border: 'none',
+                borderRadius: 12,
+                padding: '2px 8px',
+                fontWeight: 600,
+                fontSize: 11,
+                margin: 0,
+              }}
+            >
+              #{tag}
+            </Tag>
+          ))}
+          {(tags || []).length > 2 && (
+            <Tag style={{ borderRadius: 12, fontSize: 11, margin: 0 }}>
+              +{(tags || []).length - 2}
+            </Tag>
+          )}
+        </Space>
       ),
-    },
-    {
-      title: translate('tableCreatedAt', currentLang),
-      dataIndex: 'created_at',
-      key: 'created_at',
-      width: '11%',
-      sorter: (a: Word, b: Word) => {
-        const timeA = a.created_at ? new Date(a.created_at).getTime() : 0;
-        const timeB = b.created_at ? new Date(b.created_at).getTime() : 0;
-        return timeA - timeB;
-      },
-      render: (date: Date | string) => {
-        if (!date) return <span style={{ color: isDark ? '#64748b' : '#94a3b8' }}>-</span>;
-        const d = new Date(date);
-        if (isNaN(d.getTime())) return <span style={{ color: isDark ? '#64748b' : '#94a3b8' }}>-</span>;
-
-        const dateStr = d.toLocaleDateString(currentLang === 'vi' ? 'vi-VN' : 'en-US', {
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric'
-        });
-        const timeStr = d.toLocaleTimeString(currentLang === 'vi' ? 'vi-VN' : 'en-US', {
-          hour: '2-digit',
-          minute: '2-digit'
-        });
-
-        return (
-          <Tooltip title={`${timeStr} - ${dateStr}`}>
-            <div style={{ fontSize: 13, color: isDark ? '#cbd5e1' : '#475569', fontWeight: 500, lineHeight: 1.35 }}>
-              <div>{dateStr}</div>
-              <div style={{ fontSize: 11, color: isDark ? '#94a3b8' : '#94a3b8' }}>{timeStr}</div>
-            </div>
-          </Tooltip>
-        );
-      },
-    },
-    {
-      title: translate('tableNextReview', currentLang),
-      dataIndex: 'next_review',
-      key: 'next_review',
-      width: '10%',
-      sorter: (a: Word, b: Word) => {
-        const timeA = a.next_review ? new Date(a.next_review).getTime() : 0;
-        const timeB = b.next_review ? new Date(b.next_review).getTime() : 0;
-        return timeA - timeB;
-      },
-      render: (date: Date | string) => {
-        if (!date) return <span style={{ color: isDark ? '#64748b' : '#94a3b8' }}>-</span>;
-        const d = new Date(date);
-        return (
-          <div style={{ fontSize: 13, color: isDark ? '#cbd5e1' : '#475569', fontWeight: 500 }}>
-            {!isNaN(d.getTime()) ? d.toLocaleDateString(currentLang === 'vi' ? 'vi-VN' : 'en-US') : '-'}
-          </div>
-        );
-      },
     },
     {
       title: translate('tableActions', currentLang),
       key: 'action',
-      width: '9%',
+      width: '14%',
       align: 'center' as const,
       render: (_: unknown, record: Word) => (
-        <Space size="middle" style={{ justifyContent: 'center', width: '100%' }}>
+        <Space size="small" style={{ justifyContent: 'center', width: '100%' }}>
+          <Tooltip title={currentLang === 'vi' ? 'Xem chi tiết' : 'View details'}>
+            <Button
+              type="text"
+              icon={<Eye size={15} color="#6366f1" />}
+              onClick={(e) => { e.stopPropagation(); setDetailWord(record); }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 4 }}
+            />
+          </Tooltip>
           <Tooltip title={currentLang === 'vi' ? 'Chỉnh sửa' : 'Edit'}>
-            <Button 
-              type="text" 
-              icon={<Pencil size={15} color="#0284c7" />} 
-              onClick={() => openEditModal(record)} 
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
+            <Button
+              type="text"
+              icon={<Pencil size={15} color="#1E5BD6" />}
+              onClick={(e) => { e.stopPropagation(); openEditModal(record); }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 4 }}
             />
           </Tooltip>
           <Tooltip title={currentLang === 'vi' ? 'Xóa' : 'Delete'}>
-            <Button 
-              type="text" 
-              danger 
-              icon={<Trash2 size={15} />} 
-              onClick={() => handleDelete(record.id)} 
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
+            <Button
+              type="text"
+              danger
+              icon={<Trash2 size={15} />}
+              onClick={(e) => { e.stopPropagation(); handleDelete(record.id); }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 4 }}
             />
           </Tooltip>
         </Space>
@@ -642,24 +631,46 @@ export const VocabularyManager: React.FC = () => {
           <Button icon={<Download size={14} />} onClick={handleExport} disabled={!words.length} style={{ borderRadius: 8, height: 32, fontSize: 13, fontWeight: 500 }}>
               {currentLang === 'vi' ? 'Xuất CSV' : 'Export CSV'}
           </Button>
+          {wordsMissingPos.length > 0 && (
+            <Tooltip title={currentLang === 'vi' ? 'Dùng AI tự động điền loại từ (Danh/Động/Tính/Trạng/Cụm từ) cho các từ đã lưu trước đó' : 'Use AI to auto-fill part of speech for existing words'}>
+              <Button
+                icon={<Wand2 size={14} color="var(--primary)" />}
+                loading={isBackfillingPos}
+                onClick={handleBackfillPartOfSpeech}
+                style={{
+                  borderRadius: 8,
+                  height: 32,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: 'var(--primary)',
+                  borderColor: 'var(--surface-border)',
+                  background: 'var(--primary-light)',
+                }}
+              >
+                {currentLang === 'vi'
+                  ? `Điền loại từ (${wordsMissingPos.length})`
+                  : `Auto-fill POS (${wordsMissingPos.length})`}
+              </Button>
+            </Tooltip>
+          )}
           <Button
-            icon={<Sparkles size={14} color="#8b5cf6" />}
+            icon={<Sparkles size={14} color="var(--primary)" />}
             onClick={() => setIsAiGenModalOpen(true)}
             style={{
               borderRadius: 8,
               height: 32,
               fontSize: 13,
               fontWeight: 600,
-              color: isDark ? '#c4b5fd' : '#8b5cf6',
-              borderColor: isDark ? 'rgba(139, 92, 246, 0.4)' : 'rgba(139, 92, 246, 0.35)',
-              background: isDark ? 'rgba(139, 92, 246, 0.15)' : 'rgba(139, 92, 246, 0.06)'
+              color: 'var(--text-primary)',
+              borderColor: 'var(--surface-border)',
+              background: 'var(--surface-card)'
             }}
           >
             {translate('aiVocabGenerateBtn', currentLang)}
           </Button>
           <Button
             type="primary"
-            style={{ borderRadius: 8, height: 32, padding: '0 14px', fontSize: 13, fontWeight: 600, background: '#4f46e5', border: 'none', boxShadow: '0 2px 6px rgba(79, 70, 229, 0.25)' }}
+            style={{ borderRadius: 8, height: 32, padding: '0 14px', fontSize: 13, fontWeight: 600 }}
             icon={<Plus size={14} />}
             onClick={() => setIsModalOpen(true)}
           >
@@ -695,6 +706,18 @@ export const VocabularyManager: React.FC = () => {
             ))}
           </Select>
           
+          <Select
+            placeholder={currentLang === 'vi' ? 'Loại từ...' : 'Part of speech...'}
+            value={selectedPos}
+            onChange={setSelectedPos}
+            style={{ width: 155 }}
+            allowClear
+            options={PART_OF_SPEECH_LIST.map(p => ({
+              value: p.key,
+              label: currentLang === 'vi' ? `${p.vi} (${p.short})` : `${p.en} (${p.short})`,
+            }))}
+          />
+
           <Select
             placeholder={currentLang === 'vi' ? 'Trạng thái...' : 'Status...'}
             value={selectedStatus}
@@ -777,14 +800,18 @@ export const VocabularyManager: React.FC = () => {
             </Space>
           </div>
         ) : (
-          <Table 
-            dataSource={filteredWords} 
-            columns={columns} 
-            rowKey="id" 
-            pagination={{ pageSize: 8, showSizeChanger: false }}
+          <Table
+            dataSource={filteredWords}
+            columns={columns}
+            rowKey="id"
+            pagination={{ pageSize: 10, showSizeChanger: false }}
             style={{ background: 'transparent' }}
             className="premium-table"
             tableLayout="fixed"
+            onRow={(record) => ({
+              onClick: () => setDetailWord(record),
+              style: { cursor: 'pointer' },
+            })}
           />
         )}
       </div>
@@ -814,6 +841,16 @@ export const VocabularyManager: React.FC = () => {
           </Form.Item>
           <Form.Item name="phonetic" label={translate('phoneticLabel', currentLang)}>
             <Input placeholder="Ví dụ: /ɪm.plɪ.mənˈteɪ.ʃən/" style={{ borderRadius: 8 }} />
+          </Form.Item>
+          <Form.Item name="partOfSpeech" label={currentLang === 'vi' ? 'Loại từ (Danh / Động / Tính / Trạng...)' : 'Part of Speech'}>
+            <Select
+              allowClear
+              placeholder={currentLang === 'vi' ? 'Chọn loại từ...' : 'Select part of speech...'}
+              options={PART_OF_SPEECH_LIST.map(p => ({
+                value: p.key,
+                label: currentLang === 'vi' ? `${p.vi} (${p.short})` : `${p.en} (${p.short})`,
+              }))}
+            />
           </Form.Item>
           <Form.Item name="meaning" label={translate('meaningLabel', currentLang)} rules={[{ required: true, message: translate('meaningLabel', currentLang) }]}>
             <Input placeholder="Ví dụ: triển khai, thực thi" style={{ borderRadius: 8 }} />
@@ -847,6 +884,16 @@ export const VocabularyManager: React.FC = () => {
           </Form.Item>
           <Form.Item name="phonetic" label={translate('phoneticLabel', currentLang)}>
             <Input placeholder="Ví dụ: /ɪm.plɪ.mənˈteɪ.ʃən/" style={{ borderRadius: 8 }} />
+          </Form.Item>
+          <Form.Item name="partOfSpeech" label={currentLang === 'vi' ? 'Loại từ (Danh / Động / Tính / Trạng...)' : 'Part of Speech'}>
+            <Select
+              allowClear
+              placeholder={currentLang === 'vi' ? 'Chọn loại từ...' : 'Select part of speech...'}
+              options={PART_OF_SPEECH_LIST.map(p => ({
+                value: p.key,
+                label: currentLang === 'vi' ? `${p.vi} (${p.short})` : `${p.en} (${p.short})`,
+              }))}
+            />
           </Form.Item>
           <Form.Item name="meaning" label={translate('meaningLabel', currentLang)} rules={[{ required: true, message: translate('meaningLabel', currentLang) }]}>
             <Input placeholder="Ví dụ: triển khai, thực thi" style={{ borderRadius: 8 }} />
@@ -1059,6 +1106,223 @@ export const VocabularyManager: React.FC = () => {
           </div>
         )}
       </Modal>
+
+      {/* Drawer Chi Tiết Từ Vựng */}
+      {(() => {
+        const activeWord = detailWord ? (words.find((w) => w.id === detailWord.id) || detailWord) : null;
+        return (
+          <Drawer
+            title={
+              activeWord ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span className="font-lexical" style={{ fontSize: 20, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
+                    {activeWord.word}
+                  </span>
+                  {activeWord.phonetic && (
+                    <Text type="secondary" style={{ fontSize: 13, fontStyle: 'italic' }}>
+                      {activeWord.phonetic}
+                    </Text>
+                  )}
+                </div>
+              ) : null
+            }
+            placement="right"
+            width={440}
+            open={Boolean(activeWord)}
+            onClose={() => setDetailWord(null)}
+            extra={
+              activeWord && (
+                <Space>
+                  <Button
+                    type="text"
+                    shape="circle"
+                    icon={<Volume2 size={16} color="#4f46e5" />}
+                    onClick={() => playAudio(activeWord.word)}
+                  />
+                  <Button
+                    type="text"
+                    shape="circle"
+                    icon={<Mic size={16} color={speakingWord === activeWord.word && isListening ? '#ef4444' : '#4f46e5'} />}
+                    onClick={() => handleTestPronunciation(activeWord.word)}
+                  />
+                </Space>
+              )
+            }
+          >
+            {activeWord && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                {/* Status & SRS badges */}
+                <Space wrap>
+                  <Tag color={
+                    activeWord.status === 'mastered' ? 'success' :
+                    activeWord.status === 'reviewing' ? 'processing' :
+                    activeWord.status === 'learning' ? 'warning' : 'default'
+                  } style={{ borderRadius: 10, fontWeight: 600 }}>
+                    {activeWord.status === 'mastered' ? translate('statusMastered', currentLang) :
+                     activeWord.status === 'reviewing' ? translate('statusReviewing', currentLang) :
+                     activeWord.status === 'learning' ? translate('statusLearning', currentLang) : translate('statusNew', currentLang)}
+                  </Tag>
+                  <Tag color="purple" style={{ borderRadius: 10, fontWeight: 600 }}>
+                    Level {activeWord.review_level ?? 0}
+                  </Tag>
+                  {(activeWord.wrong_count || 0) > 0 && (
+                    <Tag color="error" style={{ borderRadius: 10, fontWeight: 600 }}>
+                      {currentLang === 'vi' ? `Sai ${activeWord.wrong_count} lần` : `Missed ${activeWord.wrong_count}x`}
+                    </Tag>
+                  )}
+                </Space>
+
+                {speakingWord === activeWord.word && speakingResult && (
+                  <div style={{ fontSize: 13, fontWeight: 700, color: speakingResult.matched ? '#10b981' : '#ef4444' }}>
+                    🎯 {speakingResult.score}% ({speakingResult.transcript})
+                  </div>
+                )}
+
+                {/* Meaning & Description */}
+                <div>
+                  <Text type="secondary" style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase' }}>
+                    {translate('tableMeaning', currentLang)}
+                  </Text>
+                  <div style={{ fontSize: 17, fontWeight: 700, color: isDark ? '#818cf8' : '#4f46e5', marginTop: 4 }}>
+                    {activeWord.meaning}
+                  </div>
+                  {activeWord.description && (
+                    <div style={{
+                      marginTop: 8,
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      fontSize: 13.5,
+                      whiteSpace: 'pre-wrap',
+                      color: isDark ? '#cbd5e1' : '#475569',
+                      background: isDark ? 'rgba(255,255,255,0.04)' : '#f8fafc',
+                      borderLeft: '3px solid #6366f1',
+                    }}>
+                      {activeWord.description}
+                    </div>
+                  )}
+                </div>
+
+                {/* Context & Example */}
+                {(activeWord.contextSentence || activeWord.example) && (
+                  <div>
+                    <Text type="secondary" style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase' }}>
+                      {currentLang === 'vi' ? 'Ngữ cảnh & Ví dụ' : 'Context & Example'}
+                    </Text>
+                    {activeWord.contextSentence && (
+                      <div style={{
+                        marginTop: 6,
+                        padding: '10px 12px',
+                        borderRadius: 10,
+                        fontSize: 13.5,
+                        fontStyle: 'italic',
+                        color: isDark ? '#e2e8f0' : '#334155',
+                        background: isDark ? 'rgba(139,92,246,0.1)' : 'rgba(139,92,246,0.06)',
+                        borderLeft: '3px solid #8b5cf6',
+                      }}>
+                        "{activeWord.contextSentence}"
+                      </div>
+                    )}
+                    {activeWord.example && activeWord.example !== activeWord.contextSentence && (
+                      <div style={{ marginTop: 6, fontSize: 13.5, color: isDark ? '#cbd5e1' : '#475569', fontStyle: 'italic' }}>
+                        • "{activeWord.example}"
+                      </div>
+                    )}
+                    {activeWord.sourceUrl && (
+                      <a
+                        href={activeWord.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12.5, color: '#6366f1' }}
+                      >
+                        <ExternalLink size={13} />
+                        <span>{activeWord.sourceTitle || activeWord.sourceUrl}</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+
+                {/* Tags */}
+                {(activeWord.tags || []).length > 0 && (
+                  <div>
+                    <Text type="secondary" style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', display: 'block', marginBottom: 6 }}>
+                      {translate('tableTags', currentLang)}
+                    </Text>
+                    <Space wrap size={[6, 6]}>
+                      {activeWord.tags.map((tag) => (
+                        <Tag key={tag} color="purple" style={{ borderRadius: 12, margin: 0 }}>
+                          #{tag}
+                        </Tag>
+                      ))}
+                    </Space>
+                  </div>
+                )}
+
+                {/* Dates */}
+                <div style={{
+                  padding: '12px 14px',
+                  borderRadius: 12,
+                  background: isDark ? 'rgba(255,255,255,0.03)' : '#f8fafc',
+                  border: isDark ? '1px solid rgba(255,255,255,0.08)' : '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  fontSize: 13,
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: isDark ? '#94a3b8' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Calendar size={14} /> {currentLang === 'vi' ? 'Ngày tạo:' : 'Created:'}
+                    </span>
+                    <span style={{ fontWeight: 600 }}>
+                      {activeWord.created_at ? new Date(activeWord.created_at).toLocaleString(currentLang === 'vi' ? 'vi-VN' : 'en-US') : '-'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: isDark ? '#94a3b8' : '#64748b', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <Calendar size={14} /> {translate('tableNextReview', currentLang)}:
+                    </span>
+                    <span style={{ fontWeight: 600 }}>
+                      {activeWord.next_review ? new Date(activeWord.next_review).toLocaleDateString(currentLang === 'vi' ? 'vi-VN' : 'en-US') : '-'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Drawer Footer Actions */}
+                <Space wrap style={{ marginTop: 8 }}>
+                  {activeWord.status !== 'mastered' && (
+                    <Button
+                      type="primary"
+                      icon={<CheckCircle2 size={15} />}
+                      style={{ background: '#10b981', borderColor: '#10b981' }}
+                      onClick={async () => {
+                        await markWordMastered(activeWord.id);
+                        message.success(currentLang === 'vi' ? 'Đã đánh dấu thành thạo!' : 'Marked as mastered!');
+                      }}
+                    >
+                      {currentLang === 'vi' ? 'Đánh dấu đã thuộc' : 'Mark Mastered'}
+                    </Button>
+                  )}
+                  <Button
+                    icon={<Pencil size={15} />}
+                    onClick={() => openEditModal(activeWord)}
+                  >
+                    {currentLang === 'vi' ? 'Chỉnh sửa' : 'Edit'}
+                  </Button>
+                  <Button
+                    danger
+                    icon={<Trash2 size={15} />}
+                    onClick={() => {
+                      setDetailWord(null);
+                      handleDelete(activeWord.id);
+                    }}
+                  >
+                    {currentLang === 'vi' ? 'Xóa' : 'Delete'}
+                  </Button>
+                </Space>
+              </div>
+            )}
+          </Drawer>
+        );
+      })()}
     </div>
   );
 };

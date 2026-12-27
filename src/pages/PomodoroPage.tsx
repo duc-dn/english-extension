@@ -262,8 +262,8 @@ export const PomodoroPage: React.FC = () => {
         };
       case 'long_break':
         return {
-          color: '#0284c7',
-          colorSecondary: '#38bdf8',
+          color: '#1E5BD6',
+          colorSecondary: '#21C7F5',
           bgGradient: isDark
             ? 'radial-gradient(circle at 50% 30%, rgba(2, 132, 199, 0.15) 0%, rgba(99, 102, 241, 0.08) 50%, rgba(11, 15, 25, 0) 100%)'
             : 'radial-gradient(circle at 50% 30%, rgba(2, 132, 199, 0.12) 0%, rgba(99, 102, 241, 0.05) 50%, rgba(255, 255, 255, 0) 100%)',
@@ -271,11 +271,11 @@ export const PomodoroPage: React.FC = () => {
             ? 'linear-gradient(135deg, rgba(30, 41, 59, 0.85) 0%, rgba(2, 132, 199, 0.12) 100%)'
             : 'linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(240, 249, 255, 0.6) 100%)',
           border: isDark ? 'rgba(2, 132, 199, 0.35)' : 'rgba(2, 132, 199, 0.25)',
-          btnGradient: 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)',
+          btnGradient: 'linear-gradient(135deg, #1E5BD6 0%, #21C7F5 100%)',
           shadow: '0 12px 36px rgba(2, 132, 199, 0.28)',
           label: translate('pomodoroLongBreak', currentLang),
           tagText: 'LONG BREAK 🌴',
-          icon: <Sparkles size={16} color="#0284c7" />,
+          icon: <Sparkles size={16} color="#1E5BD6" />,
           ringClass: isRunning ? 'pomodoro-ring-active-break' : '',
         };
     }
@@ -387,7 +387,7 @@ export const PomodoroPage: React.FC = () => {
                 {
                   label: (
                     <span style={{ padding: '4px 16px', display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14 }}>
-                      <Sparkles size={16} color="#0284c7" />
+                      <Sparkles size={16} color="#1E5BD6" />
                       {translate('pomodoroLongBreak', currentLang)} (15m)
                     </span>
                   ),

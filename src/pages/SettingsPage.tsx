@@ -1,7 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Form, Input, InputNumber, Button, Select, AutoComplete, Card, Typography, message, Divider, Space, Modal, Switch, Alert, Tag, Segmented, Row, Col } from 'antd';
-import { Save, CloudUpload, CloudDownload, Sparkles, ExternalLink, RefreshCw, Zap, Key, Bell, CheckSquare } from 'lucide-react';
+import { Save, CloudUpload, CloudDownload, Sparkles, ExternalLink, RefreshCw, Zap, Key, Bell, CheckSquare, Database } from 'lucide-react';
 import { getSettings, saveSettings, useSettings, type Settings } from '../lib/settings';
+import { db } from '../lib/db';
+import {
+  normalizeSupabaseUrl,
+  pullAllFromSupabase,
+  pushAllToSupabase,
+  testSupabaseConnection,
+  type SupabaseConnectionResult,
+} from '../lib/supabase';
 import { syncToGithub, syncFromGithub } from '../lib/github';
 import { translate } from '../lib/localization';
 import { testAIConnection, type AITestResult } from '../lib/translator';
@@ -34,6 +42,11 @@ export const SettingsPage: React.FC = () => {
   const [proxyHealth, setProxyHealth] = useState<DeepSeekProxyHealth | null>(null);
   const [isPingingProxy, setIsPingingProxy] = useState(false);
   const [checkingAntigravity, setCheckingAntigravity] = useState(false);
+  const [testingSupabase, setTestingSupabase] = useState(false);
+  const [pushingSupabase, setPushingSupabase] = useState(false);
+  const [pullingSupabase, setPullingSupabase] = useState(false);
+  const [supabaseTestResult, setSupabaseTestResult] = useState<SupabaseConnectionResult | null>(null);
+  const storageMode = Form.useWatch('storage_mode', form) || 'supabase';
 
   const settings = useSettings();
   const pomodoroState = usePomodoroTimer();
@@ -211,6 +224,73 @@ export const SettingsPage: React.FC = () => {
       message.error(translate('saveFailed', currentLang));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleTestSupabase = async () => {
+    const values = form.getFieldsValue();
+    setTestingSupabase(true);
+    setSupabaseTestResult(null);
+    try {
+      const result = await testSupabaseConnection(values.supabase_url || '', values.supabase_key || '');
+      setSupabaseTestResult(result);
+      if (result.ok) {
+        message.success(translate('supabaseTestSuccess', currentLang));
+      } else if (result.missingTables.length > 0) {
+        message.warning(translate('supabaseTestMissingTables', currentLang));
+      } else {
+        message.error(result.error || translate('supabaseTestFailed', currentLang));
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : translate('supabaseTestFailed', currentLang);
+      setSupabaseTestResult({ ok: false, missingTables: [], error: msg });
+      message.error(msg);
+    } finally {
+      setTestingSupabase(false);
+    }
+  };
+
+  const handlePushSupabase = async () => {
+    const values = form.getFieldsValue();
+    const url = normalizeSupabaseUrl(values.supabase_url || '');
+    const key = (values.supabase_key || '').trim();
+    if (!url || !key) {
+      message.warning('Supabase URL / Key is missing.');
+      return;
+    }
+    setPushingSupabase(true);
+    try {
+      await saveSettings(values);
+      const summary = await pushAllToSupabase(db, { url, key });
+      message.success(
+        `${translate('supabasePushSuccess', currentLang)} (${summary.words} words, ${summary.grammar_notes} grammar, ${summary.todos} todos)`
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : translate('supabaseTestFailed', currentLang));
+    } finally {
+      setPushingSupabase(false);
+    }
+  };
+
+  const handlePullSupabase = async () => {
+    const values = form.getFieldsValue();
+    const url = normalizeSupabaseUrl(values.supabase_url || '');
+    const key = (values.supabase_key || '').trim();
+    if (!url || !key) {
+      message.warning('Supabase URL / Key is missing.');
+      return;
+    }
+    setPullingSupabase(true);
+    try {
+      await saveSettings(values);
+      const summary = await pullAllFromSupabase(db, { url, key });
+      message.success(
+        `${translate('supabasePullSuccess', currentLang)} (${summary.words} words, ${summary.grammar_notes} grammar, ${summary.todos} todos)`
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : translate('supabaseTestFailed', currentLang));
+    } finally {
+      setPullingSupabase(false);
     }
   };
 
@@ -418,7 +498,7 @@ export const SettingsPage: React.FC = () => {
 
           <Divider />
           <Title level={4} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <CheckSquare size={20} color="#0284c7" /> {translate('todoReminderSettingsTitle', currentLang)}
+            <CheckSquare size={20} color="#1E5BD6" /> {translate('todoReminderSettingsTitle', currentLang)}
           </Title>
 
           <Row gutter={[24, 16]} style={{ marginBottom: 12 }}>
@@ -564,7 +644,7 @@ export const SettingsPage: React.FC = () => {
                     {currentLang === 'vi' ? (
                       <>
                         💡 Lấy API Key miễn phí tại{' '}
-                        <a href="https://aistudio.google.com/" target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 600 }}>
+                        <a href="https://aistudio.google.com/" target="_blank" rel="noreferrer" style={{ color: '#1E5BD6', fontWeight: 600 }}>
                           Google AI Studio (aistudio.google.com) ↗
                         </a>{' '}
                         (Hoàn toàn miễn phí, 1,500 lượt/ngày, không cần thẻ tín dụng)
@@ -572,7 +652,7 @@ export const SettingsPage: React.FC = () => {
                     ) : (
                       <>
                         💡 Get a free API Key at{' '}
-                        <a href="https://aistudio.google.com/" target="_blank" rel="noreferrer" style={{ color: '#2563eb', fontWeight: 600 }}>
+                        <a href="https://aistudio.google.com/" target="_blank" rel="noreferrer" style={{ color: '#1E5BD6', fontWeight: 600 }}>
                           Google AI Studio (aistudio.google.com) ↗
                         </a>{' '}
                         (Free tier, 1,500 requests/day, no credit card required)
@@ -610,7 +690,7 @@ export const SettingsPage: React.FC = () => {
                     {
                       label: (
                         <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontWeight: 600 }}>
-                          <Zap size={15} color="#2563eb" />
+                          <Zap size={15} color="#1E5BD6" />
                           {translate('authTypeDeepSeekLocalProxy', currentLang)}
                         </span>
                       ),
@@ -628,7 +708,7 @@ export const SettingsPage: React.FC = () => {
                     {
                       label: (
                         <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontWeight: 600 }}>
-                          <Sparkles size={15} color="#0284c7" />
+                          <Sparkles size={15} color="#1E5BD6" />
                           {translate('authTypeDeepSeekWeb', currentLang)}
                         </span>
                       ),
@@ -672,11 +752,11 @@ export const SettingsPage: React.FC = () => {
                       <div style={{ marginTop: 6, fontSize: 13, color: isDark ? '#94a3b8' : '#64748b' }}>
                         {currentLang === 'vi' ? (
                           <>
-                            💡 Khởi động server bằng lệnh: <code style={{ color: '#60a5fa', fontWeight: 600 }}>ALLOW_BROWSER_ORIGIN=1 npm start</code> trong thư mục <b>FreeDeepseekAPI</b>.
+                            💡 Khởi động server bằng lệnh: <code style={{ color: '#21C7F5', fontWeight: 600 }}>ALLOW_BROWSER_ORIGIN=1 npm start</code> trong thư mục <b>FreeDeepseekAPI</b>.
                           </>
                         ) : (
                           <>
-                            💡 Start server with: <code style={{ color: '#60a5fa', fontWeight: 600 }}>ALLOW_BROWSER_ORIGIN=1 npm start</code> inside <b>FreeDeepseekAPI</b>.
+                            💡 Start server with: <code style={{ color: '#21C7F5', fontWeight: 600 }}>ALLOW_BROWSER_ORIGIN=1 npm start</code> inside <b>FreeDeepseekAPI</b>.
                           </>
                         )}
                       </div>
@@ -704,7 +784,7 @@ export const SettingsPage: React.FC = () => {
                         {currentLang === 'vi' ? (
                           <>
                             💡 Lấy API Key tại{' '}
-                            <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#60a5fa', fontWeight: 600 }}>
+                            <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#21C7F5', fontWeight: 600 }}>
                               DeepSeek Open Platform (platform.deepseek.com) ↗
                             </a>{' '}
                             (Chi phí siêu rẻ ~$0.14 - $0.28 / 1 triệu tokens, tốc độ phản hồi tức thì)
@@ -712,7 +792,7 @@ export const SettingsPage: React.FC = () => {
                         ) : (
                           <>
                             💡 Get API Key at{' '}
-                            <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#60a5fa', fontWeight: 600 }}>
+                            <a href="https://platform.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#21C7F5', fontWeight: 600 }}>
                               DeepSeek Open Platform (platform.deepseek.com) ↗
                             </a>{' '}
                             (Extremely cheap ~$0.14 - $0.28 / 1M tokens, ultra-fast responses)
@@ -746,7 +826,7 @@ export const SettingsPage: React.FC = () => {
                         {currentLang === 'vi' ? (
                           <>
                             🌐 Mở tab{' '}
-                            <a href="https://chat.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#60a5fa', fontWeight: 600 }}>
+                            <a href="https://chat.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#21C7F5', fontWeight: 600 }}>
                               chat.deepseek.com ↗
                             </a>{' '}
                             → F12 (DevTools) → Application → Local Storage / Cookies → Sao chép token xác thực.
@@ -754,7 +834,7 @@ export const SettingsPage: React.FC = () => {
                         ) : (
                           <>
                             🌐 Open{' '}
-                            <a href="https://chat.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#60a5fa', fontWeight: 600 }}>
+                            <a href="https://chat.deepseek.com/" target="_blank" rel="noreferrer" style={{ color: '#21C7F5', fontWeight: 600 }}>
                               chat.deepseek.com ↗
                             </a>{' '}
                             → F12 (DevTools) → Application → Local Storage / Cookies → Copy auth token.
@@ -970,6 +1050,78 @@ export const SettingsPage: React.FC = () => {
                   />
                 )}
               </Space>
+            </div>
+          )}
+
+          <Divider />
+          <Title level={4}>
+            <Space size={8}>
+              <Database size={18} />
+              {translate('storageTitle', currentLang)}
+            </Space>
+          </Title>
+          <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+            {translate('storageDesc', currentLang)}
+          </Text>
+
+          <Form.Item name="storage_mode" label={translate('storageModeLabel', currentLang)}>
+            <Select
+              options={[
+                { value: 'supabase', label: translate('storageModeSupabase', currentLang) },
+                { value: 'local', label: translate('storageModeLocal', currentLang) },
+              ]}
+            />
+          </Form.Item>
+
+          {storageMode === 'supabase' && (
+            <div style={{ marginBottom: 16 }}>
+              <Form.Item name="supabase_url" label={translate('supabaseUrlLabel', currentLang)}>
+                <Input placeholder="https://your-project.supabase.co" />
+              </Form.Item>
+              <Form.Item name="supabase_key" label={translate('supabaseKeyLabel', currentLang)}>
+                <Input.Password placeholder="sb_publishable_..." />
+              </Form.Item>
+              <Space wrap style={{ marginBottom: supabaseTestResult ? 12 : 0 }}>
+                <Button
+                  onClick={handleTestSupabase}
+                  loading={testingSupabase}
+                  icon={<Zap size={14} />}
+                >
+                  {translate('btnTestSupabase', currentLang)}
+                </Button>
+                <Button
+                  onClick={handlePushSupabase}
+                  loading={pushingSupabase}
+                  icon={<CloudUpload size={14} />}
+                >
+                  {translate('btnPushSupabase', currentLang)}
+                </Button>
+                <Button
+                  onClick={handlePullSupabase}
+                  loading={pullingSupabase}
+                  icon={<CloudDownload size={14} />}
+                >
+                  {translate('btnPullSupabase', currentLang)}
+                </Button>
+              </Space>
+              {supabaseTestResult && (
+                <Alert
+                  showIcon
+                  type={supabaseTestResult.ok ? 'success' : supabaseTestResult.missingTables.length > 0 ? 'warning' : 'error'}
+                  message={
+                    supabaseTestResult.ok
+                      ? translate('supabaseTestSuccess', currentLang)
+                      : supabaseTestResult.missingTables.length > 0
+                        ? translate('supabaseTestMissingTables', currentLang)
+                        : supabaseTestResult.error || translate('supabaseTestFailed', currentLang)
+                  }
+                  description={
+                    supabaseTestResult.missingTables.length > 0
+                      ? `Missing: ${supabaseTestResult.missingTables.join(', ')}`
+                      : undefined
+                  }
+                />
+              )}
             </div>
           )}
 

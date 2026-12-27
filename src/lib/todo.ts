@@ -1,5 +1,6 @@
 import { db, triggerAutoSync, type TodoItem } from './db';
 import { getSettings } from './settings';
+import { syncDeleteIfEnabled, syncUpsertIfEnabled, toSupabaseTodo } from './supabase';
 
 export type { TodoItem };
 
@@ -105,6 +106,7 @@ export async function addTodo(input: TodoInput): Promise<TodoItem> {
 
   await db.todos.add(newTodo);
   notifyBackgroundBadgeUpdate();
+  void syncUpsertIfEnabled('todos', [toSupabaseTodo(newTodo)]);
   return newTodo;
 }
 
@@ -141,6 +143,8 @@ export async function updateTodo(
 
   await db.todos.update(id, payload);
   notifyBackgroundBadgeUpdate();
+  const updatedTodo = await db.todos.get(id);
+  if (updatedTodo) void syncUpsertIfEnabled('todos', [toSupabaseTodo(updatedTodo)]);
 }
 
 /**
@@ -149,6 +153,7 @@ export async function updateTodo(
 export async function deleteTodo(id: string): Promise<void> {
   await db.todos.delete(id);
   notifyBackgroundBadgeUpdate();
+  void syncDeleteIfEnabled('todos', 'id', id);
 }
 
 /**
@@ -167,11 +172,13 @@ export async function toggleTodoStatus(id: string): Promise<TodoItem | null> {
   });
 
   notifyBackgroundBadgeUpdate();
-  return {
+  const resultTodo: TodoItem = {
     ...todo,
     status: newStatus,
     completedAt,
   };
+  void syncUpsertIfEnabled('todos', [toSupabaseTodo(resultTodo)]);
+  return resultTodo;
 }
 
 /**

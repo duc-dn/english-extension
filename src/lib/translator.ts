@@ -3,7 +3,7 @@ import { message } from 'antd';
 import { chatGPTResponse } from './chatgptCompanion';
 import { hasRuntimeError } from './extensionContext';
 import { callAntigravity } from './antigravity';
-import type { GrammarExerciseMultipleChoice, GrammarExerciseTranslation, GrammarExerciseSet } from './db';
+import type { GrammarExerciseMultipleChoice, GrammarExerciseTranslation, GrammarExerciseSet, WritingMistakeCategory } from './db';
 
 export interface TranslationResult {
   word: string;
@@ -1581,26 +1581,44 @@ Hãy đưa ra lời khuyên học tập hôm nay và trả về DUY NHẤT một
 }
 
 export type WritingTone = 'professional' | 'concise' | 'casual' | 'grammar_only';
+export type WritingMode = 'polish' | 'vi_to_en';
 
 export interface WritingPolishCorrection {
   original: string;
   replacement: string;
   reason: string;
+  category?: WritingMistakeCategory;
 }
 
 export interface WritingPolishResult {
   improvedText: string;
   originalText: string;
   tone: WritingTone;
+  mode?: WritingMode;
   corrections: WritingPolishCorrection[];
   explanation: string;
+}
+
+function parseAIJson<T>(raw: string): T {
+  const cleaned = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    }
+    throw new Error('AI không trả về dữ liệu JSON hợp lệ.');
+  }
 }
 
 export async function polishWritingWithAI(
   text: string,
   tone: WritingTone = 'professional',
   customInstructionOrSettings?: string | Partial<Settings>,
-  customSettings?: Partial<Settings>
+  customSettings?: Partial<Settings>,
+  mode: WritingMode = 'polish'
 ): Promise<WritingPolishResult> {
   const customInstruction = typeof customInstructionOrSettings === 'string' ? customInstructionOrSettings : undefined;
   const passedSettings = typeof customInstructionOrSettings === 'object' ? customInstructionOrSettings : customSettings;
@@ -1608,7 +1626,7 @@ export async function polishWritingWithAI(
   const currentSettings = await getSettings();
   const settings = { ...currentSettings, ...passedSettings };
   if (!settings.ai_provider || settings.ai_provider === 'none') {
-    throw new Error('Chưa cấu hình AI provider (Gemini, DeepSeek, ChatGPT, hoặc Ollama).');
+    throw new Error('Chưa cấu hình AI provider (Antigravity, Gemini, DeepSeek, ChatGPT, hoặc Ollama).');
   }
 
   const toneInstructions = {
@@ -1624,7 +1642,27 @@ export async function polishWritingWithAI(
 Hãy ưu tiên đáp ứng yêu cầu tùy chỉnh này kết hợp với phong cách đã chọn.`
     : '';
 
-  const prompt = `Bạn là chuyên gia biên tập tiếng Anh bản xứ hàng đầu thế giới.
+  const prompt = mode === 'vi_to_en'
+    ? `Bạn là chuyên gia biên dịch và biên tập tiếng Anh bản xứ hàng đầu.
+Người dùng nhập bản nháp bằng tiếng Việt (hoặc pha lẫn Việt-Anh):
+"""${text}"""
+
+Phong cách tiếng Anh mong muốn: ${tone} (${toneInstructions})${customClause}
+
+Nhiệm vụ:
+1. Chuyển toàn bộ ý của bản nháp tiếng Việt sang tiếng Anh chuẩn người bản xứ, tự nhiên, đúng ngữ cảnh công việc/giao tiếp theo phong cách "${tone}".
+2. Giữ trọn ý định của người viết, không bịa thêm thông tin ngoài yêu cầu.
+3. Giải thích ngắn gọn 1-2 câu về cách diễn đạt hoặc cụm từ hay đã chọn bằng tiếng Việt.
+
+Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ (không kèm văn bản thừa):
+{
+  "improvedText": "bản tiếng Anh hoàn chỉnh, tự nhiên theo đúng phong cách yêu cầu",
+  "originalText": "${text.replace(/"/g, '\\"')}",
+  "tone": "${tone}",
+  "corrections": [],
+  "explanation": "tóm tắt 1-2 câu bằng tiếng Việt về cách diễn đạt/cụm từ hay đã sử dụng"
+}`
+    : `Bạn là chuyên gia biên tập tiếng Anh bản xứ hàng đầu thế giới.
 Văn bản của người dùng:
 """${text}"""
 
@@ -1633,7 +1671,7 @@ Phong cách yêu cầu: ${tone} (${toneInstructions})${customClause}
 Nhiệm vụ:
 1. Sửa toàn bộ lỗi chính tả, ngữ pháp, thì động từ, mạo từ (a/an/the), giới từ.
 2. Nâng cấp câu văn cho tự nhiên, mượt mà và đúng chuẩn người bản ngữ theo phong cách "${tone}"${customInstruction?.trim() ? ' và tuân thủ sát sao yêu cầu tùy chỉnh' : ''}.
-3. Liệt kê các điểm sửa đổi cụ thể và lý do giải thích bằng tiếng Việt.
+3. Liệt kê các điểm sửa đổi cụ thể kèm loại lỗi (grammar | vocabulary | collocation | preposition | tone | spelling) và lý do giải thích bằng tiếng Việt.
 
 Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ (không kèm bất kỳ văn bản thừa nào ngoài JSON):
 {
@@ -1644,22 +1682,25 @@ Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ (không kèm b�
     {
       "original": "từ hoặc cụm từ bị lỗi/chưa tự nhiên",
       "replacement": "từ hoặc cụm từ thay thế",
-      "reason": "lý do sửa ngắn gọn bằng tiếng Việt (ví dụ: dùng make thay vì do; sửa in thành on)"
+      "reason": "lý do sửa ngắn gọn bằng tiếng Việt (ví dụ: dùng make thay vì do; sửa in thành on)",
+      "category": "grammar"
     }
   ],
   "explanation": "tóm tắt ngắn gọn 1-2 câu nhận xét về câu văn bằng tiếng Việt"
 }`;
 
   const raw = await callAI([{ role: 'user', content: prompt }], true, settings);
-  const cleaned = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
-  const parsed = JSON.parse(cleaned);
+  const parsed = parseAIJson<Partial<WritingPolishResult>>(raw);
 
   return {
     improvedText: parsed.improvedText || text,
     originalText: text,
     tone,
+    mode,
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
-    explanation: parsed.explanation || 'Đã nâng cấp câu văn theo chuẩn người bản ngữ.'
+    explanation: parsed.explanation || (mode === 'vi_to_en'
+      ? 'Đã chuyển ý tiếng Việt sang tiếng Anh tự nhiên.'
+      : 'Đã nâng cấp câu văn theo chuẩn người bản ngữ.')
   };
 }
 
@@ -1775,4 +1816,249 @@ Trả về DUY NHẤT một đối tượng JSON hợp lệ (không markdown \`\
     level: String(s.level || level).trim(),
     phoneticNotes: s.phoneticNotes ? String(s.phoneticNotes).trim() : undefined
   })).filter((s: AIListeningSentence) => s.english);
+}
+
+export interface PageKeyTerm {
+  word: string;
+  phonetic?: string;
+  partOfSpeech?: string;
+  meaning: string;
+  contextSentence?: string;
+}
+
+export interface PageSummaryResult {
+  summary: string[];
+  keyTerms: PageKeyTerm[];
+}
+
+export async function summarizePageAndExtractTerms(
+  title: string,
+  content: string,
+  customSettings?: Partial<Settings>
+): Promise<PageSummaryResult> {
+  const currentSettings = await getSettings();
+  const settings = { ...currentSettings, ...customSettings };
+  if (!settings.ai_provider || settings.ai_provider === 'none') {
+    throw new Error('Vui lòng cấu hình AI provider để tóm tắt và rút từ vựng trang web.');
+  }
+
+  const trimmedContent = content.trim().slice(0, 7500);
+  if (!trimmedContent) {
+    throw new Error('Không tìm thấy nội dung văn bản trên trang hiện tại.');
+  }
+
+  const prompt = `Bạn là trợ lý đọc hiểu tài liệu tiếng Anh chuyên sâu.
+Tiêu đề trang: "${title || 'Web Page'}"
+Nội dung trích xuất:
+"""${trimmedContent}"""
+
+Nhiệm vụ:
+1. Tóm tắt 3 đến 5 ý chính quan trọng nhất bằng tiếng Việt, ngắn gọn, đi thẳng vào nội dung.
+2. Rút ra 5 đến 8 từ vựng hoặc cụm từ (collocation/thuật ngữ chuyên ngành) giá trị nhất trong bài viết để người dùng học và lưu lại.
+
+Trả về DUY NHẤT một đối tượng JSON hợp lệ:
+{
+  "summary": ["Ý chính 1...", "Ý chính 2..."],
+  "keyTerms": [
+    {
+      "word": "từ hoặc cụm từ tiếng Anh",
+      "phonetic": "/phiên âm IPA nếu có/",
+      "partOfSpeech": "noun/verb/adjective/phrase",
+      "meaning": "nghĩa tiếng Việt chuẩn theo ngữ cảnh bài viết",
+      "contextSentence": "1 câu ví dụ ngắn từ bài hoặc sát ngữ cảnh bài"
+    }
+  ]
+}`;
+
+  const raw = await callAI([{ role: 'user', content: prompt }], true, settings);
+  const parsed = parseAIJson<Partial<PageSummaryResult>>(raw);
+
+  return {
+    summary: Array.isArray(parsed.summary)
+      ? parsed.summary.map(s => String(s || '').trim()).filter(Boolean)
+      : [],
+    keyTerms: Array.isArray(parsed.keyTerms)
+      ? parsed.keyTerms
+          .map((t: any) => ({
+            word: String(t?.word || '').trim(),
+            phonetic: t?.phonetic ? String(t.phonetic).trim() : '',
+            partOfSpeech: t?.partOfSpeech ? String(t.partOfSpeech).trim() : '',
+            meaning: String(t?.meaning || '').trim(),
+            contextSentence: t?.contextSentence ? String(t.contextSentence).trim() : '',
+          }))
+          .filter(t => t.word && t.meaning)
+      : [],
+  };
+}
+
+export interface SentencePracticeEvaluation {
+  score: number;
+  naturalnessLabel: string;
+  correctedSentence: string;
+  nativeAlternatives: string[];
+  corrections: WritingPolishCorrection[];
+  feedback: string;
+}
+
+export async function evaluateSentencePracticeWithAI(
+  params: {
+    userSentence: string;
+    targetWords?: string[];
+    scenario?: string;
+    vietnamesePrompt?: string;
+  },
+  customSettings?: Partial<Settings>
+): Promise<SentencePracticeEvaluation> {
+  const currentSettings = await getSettings();
+  const settings = { ...currentSettings, ...customSettings };
+  if (!settings.ai_provider || settings.ai_provider === 'none') {
+    throw new Error('Vui lòng cấu hình AI provider để chấm câu luyện viết.');
+  }
+
+  const targetClause = params.targetWords?.length
+    ? `\n- Từ vựng mục tiêu cần sử dụng: ${params.targetWords.join(', ')}`
+    : '';
+  const scenarioClause = params.scenario ? `\n- Ngữ cảnh giao tiếp: ${params.scenario}` : '';
+  const viClause = params.vietnamesePrompt ? `\n- Yêu cầu / câu tiếng Việt gốc: "${params.vietnamesePrompt}"` : '';
+
+  const prompt = `Bạn là giáo viên viết tiếng Anh bản xứ chuyên nghiệp.
+Hãy chấm và nhận xét câu tiếng Anh do học viên tự viết:${scenarioClause}${targetClause}${viClause}
+- Câu học viên viết: "${params.userSentence.trim()}"
+
+Nhiệm vụ:
+1. Chấm điểm độ tự nhiên & chính xác trên thang 0 đến 10 (số nguyên hoặc thập phân 1 chữ số).
+2. Sửa câu thành phiên bản chuẩn xác nhất ("correctedSentence") giữ sát ý học viên.
+3. Đề xuất 2 cách diễn đạt tự nhiên hơn như người bản xứ ("nativeAlternatives").
+4. Liệt kê các lỗi cụ thể ("corrections") với category thuộc: grammar | vocabulary | collocation | preposition | tone | spelling.
+5. Nhận xét súc tích bằng tiếng Việt ("feedback").
+
+Trả về DUY NHẤT JSON hợp lệ:
+{
+  "score": 8.5,
+  "naturalnessLabel": "Khá tự nhiên",
+  "correctedSentence": "Câu tiếng Anh đã chỉnh sửa chuẩn",
+  "nativeAlternatives": ["Cách diễn đạt bản xứ 1", "Cách diễn đạt bản xứ 2"],
+  "corrections": [
+    {
+      "original": "cụm sai",
+      "replacement": "cụm đúng",
+      "reason": "lý do ngắn gọn bằng tiếng Việt",
+      "category": "grammar"
+    }
+  ],
+  "feedback": "Nhận xét tổng quan ngắn gọn bằng tiếng Việt"
+}`;
+
+  const raw = await callAI([{ role: 'user', content: prompt }], true, settings);
+  const parsed = parseAIJson<Partial<SentencePracticeEvaluation>>(raw);
+  const rawScore = Number(parsed.score);
+  const clampedScore = Number.isFinite(rawScore) ? Math.max(0, Math.min(10, rawScore)) : 7;
+
+  return {
+    score: clampedScore,
+    naturalnessLabel: parsed.naturalnessLabel || (clampedScore >= 8.5 ? 'Rất tự nhiên' : clampedScore >= 7 ? 'Khá tốt' : 'Cần cải thiện'),
+    correctedSentence: parsed.correctedSentence || params.userSentence.trim(),
+    nativeAlternatives: Array.isArray(parsed.nativeAlternatives)
+      ? parsed.nativeAlternatives.map(s => String(s || '').trim()).filter(Boolean)
+      : [],
+    corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
+    feedback: parsed.feedback || 'Câu có ý rõ ràng. Xem gợi ý sửa để diễn đạt tự nhiên hơn.',
+  };
+}
+
+export interface WritingDrillPrompt {
+  vietnamesePrompt: string;
+  hint: string;
+  focusNote: string;
+}
+
+export async function generateWritingDrillPromptWithAI(
+  params: {
+    scenario: string;
+    level?: string;
+    targetWords?: string[];
+    mistakes?: Array<{ original: string; replacement: string; reason: string }>;
+  },
+  customSettings?: Partial<Settings>
+): Promise<WritingDrillPrompt> {
+  const currentSettings = await getSettings();
+  const settings = { ...currentSettings, ...customSettings };
+  if (!settings.ai_provider || settings.ai_provider === 'none') {
+    throw new Error('Vui lòng cấu hình AI provider để tạo bài luyện viết câu.');
+  }
+
+  const wordsClause = params.targetWords?.length
+    ? `\n- Nên tạo tình huống khuyến khích dùng các từ: ${params.targetWords.join(', ')}`
+    : '';
+  const mistakesClause = params.mistakes?.length
+    ? `\n- Học viên hay mắc các lỗi sau, hãy thiết kế câu luyện giúp học viên tránh lỗi này:\n${params.mistakes
+        .slice(0, 4)
+        .map(m => `  + Hay viết "${m.original}" thay vì "${m.replacement}" (${m.reason})`)
+        .join('\n')}`
+    : '';
+
+  const prompt = `Bạn là huấn luyện viên viết tiếng Anh giao tiếp công việc.
+Hãy tạo 1 đề luyện dịch/viết câu tiếng Việt ngắn gọn, thực tế (1-2 câu):
+- Ngữ cảnh: ${params.scenario}
+- Trình độ mục tiêu: ${params.level || 'B2'}${wordsClause}${mistakesClause}
+
+Trả về DUY NHẤT JSON hợp lệ:
+{
+  "vietnamesePrompt": "Câu tiếng Việt thực tế cần học viên viết sang tiếng Anh",
+  "hint": "Gợi ý mở đầu hoặc cụm từ khóa bằng tiếng Anh (ngắn gọn)",
+  "focusNote": "Điểm ngữ pháp/cách diễn đạt cần chú ý bằng tiếng Việt"
+}`;
+
+  const raw = await callAI([{ role: 'user', content: prompt }], true, settings);
+  const parsed = parseAIJson<Partial<WritingDrillPrompt>>(raw);
+
+  return {
+    vietnamesePrompt: parsed.vietnamesePrompt || 'Nhờ bạn kiểm tra lại tài liệu này và phản hồi giúp mình trước cuối ngày nhé.',
+    hint: parsed.hint || 'Could you please review...',
+    focusNote: parsed.focusNote || 'Chú ý dùng cấu trúc lịch sự và tự nhiên trong ngữ cảnh công việc.',
+  };
+}
+
+export async function classifyWordsPartOfSpeechWithAI(
+  items: Array<{ id: string; word: string; meaning?: string; example?: string }>,
+  customSettings?: Partial<Settings>
+): Promise<Record<string, string>> {
+  if (!items.length) return {};
+  const currentSettings = await getSettings();
+  const settings = { ...currentSettings, ...customSettings };
+  if (!settings.ai_provider || settings.ai_provider === 'none') {
+    throw new Error('Vui lòng cấu hình AI provider để tự động phân loại từ.');
+  }
+
+  const compactList = items.map(item => ({
+    id: item.id,
+    word: item.word,
+    meaning: (item.meaning || '').slice(0, 120),
+  }));
+
+  const prompt = `Bạn là chuyên gia ngôn ngữ học tiếng Anh.
+Hãy xác định LOẠI TỪ chính xác theo đúng nghĩa/ngữ cảnh cho từng mục trong danh sách sau.
+Chỉ được chọn 1 trong các giá trị sau cho mỗi từ:
+"noun", "verb", "adjective", "adverb", "phrase", "idiom", "preposition", "conjunction", "pronoun".
+(Lưu ý: nếu là cụm từ nhiều chữ như "non-preemptible workers" hoặc "predicate pushdown" hãy chọn "phrase" hoặc "noun" phù hợp nhất.)
+
+Danh sách:
+${JSON.stringify(compactList)}
+
+Trả về DUY NHẤT một đối tượng JSON dạng map từ id sang loại từ (không kèm markdown hay giải thích):
+{
+  "id_1": "noun",
+  "id_2": "verb"
+}`;
+
+  const raw = await callAI([{ role: 'user', content: prompt }], true, settings);
+  const parsed = parseAIJson<Record<string, string>>(raw);
+  const result: Record<string, string> = {};
+  for (const item of items) {
+    const val = parsed?.[item.id];
+    if (typeof val === 'string' && val.trim()) {
+      result[item.id] = val.trim().toLowerCase();
+    }
+  }
+  return result;
 }

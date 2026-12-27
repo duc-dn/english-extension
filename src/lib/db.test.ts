@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
-import { db, addWord, getWordsToReview, getWordsByTag, deleteWord, updateWord, updateWordReview, incrementWrongCount, importWords, DuplicateWordError, getReviewIntervalMinutes, getLearningWords, markWordMastered } from './db';
+import { db, addWord, getWordsToReview, getWordsByTag, deleteWord, updateWord, updateWordReview, incrementWrongCount, importWords, DuplicateWordError, getReviewIntervalMinutes, getLearningWords, markWordMastered, logWritingMistakes, getWritingMistakes, toggleMistakeResolved, deleteWritingMistake } from './db';
 
 describe('English Extension DB (Dexie)', () => {
   beforeEach(async () => {
@@ -8,6 +8,7 @@ describe('English Extension DB (Dexie)', () => {
     await db.words.clear();
     await db.grammar_notes.clear();
     await db.review_history.clear();
+    await db.writing_mistakes.clear();
   });
 
   it('should add a new word correctly', async () => {
@@ -152,5 +153,47 @@ describe('English Extension DB (Dexie)', () => {
 
     const updatedW1 = await db.words.get(w1.id);
     expect(updatedW1?.status).toBe('mastered');
+  });
+
+  it('logs, deduplicates, toggles, and deletes writing mistakes', async () => {
+    const logged = await logWritingMistakes([
+      {
+        original: 'depend in',
+        replacement: 'depend on',
+        reason: 'Use "depend on", not "depend in"',
+        category: 'preposition',
+        source: 'copilot',
+        exampleSentence: 'It depends on the deadline.',
+      },
+    ]);
+    expect(logged).toBe(1);
+
+    let active = await getWritingMistakes();
+    expect(active).toHaveLength(1);
+    expect(active[0].count).toBe(1);
+    expect(active[0].resolved).toBe(false);
+
+    // Resolve it, then log a case/whitespace variant — should dedup, increment count, and reopen
+    await toggleMistakeResolved(active[0].id);
+    expect(await getWritingMistakes()).toHaveLength(0);
+    expect(await getWritingMistakes({ includeResolved: true })).toHaveLength(1);
+
+    await logWritingMistakes([
+      {
+        original: '  Depend   IN ',
+        replacement: 'depend on',
+        reason: 'Updated reason',
+        category: 'preposition',
+        source: 'sentence_studio',
+      },
+    ]);
+
+    active = await getWritingMistakes();
+    expect(active).toHaveLength(1);
+    expect(active[0].count).toBe(2);
+    expect(active[0].resolved).toBe(false);
+
+    await deleteWritingMistake(active[0].id);
+    expect(await getWritingMistakes({ includeResolved: true })).toHaveLength(0);
   });
 });

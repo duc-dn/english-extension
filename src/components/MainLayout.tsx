@@ -3,8 +3,8 @@ import { Layout, Button, Tooltip } from 'antd';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { 
   BookMarked, Layers, LayoutDashboard, Settings, BookOpen, 
-  CheckSquare, ListTodo, Globe, Timer, Sun, Moon, Sparkles, ChevronRight,
-  BarChart3, PanelLeftClose, PanelLeftOpen, Headphones
+  ListTodo, Globe, Timer, Sun, Moon, ChevronRight,
+  BarChart3, PanelLeftClose, PanelLeftOpen, Headphones, Gamepad2, PenTool
 } from 'lucide-react';
 import { useSettings, saveSettings } from '../lib/settings';
 import { translate } from '../lib/localization';
@@ -58,6 +58,9 @@ export const MainLayout: React.FC = () => {
   const pendingTodos = useLiveQuery(() => db.todos.filter(t => t.status === 'pending').toArray()) || [];
   const pendingCount = pendingTodos.length;
 
+  const activeMistakes = useLiveQuery(() => db.writing_mistakes.filter(m => !m.resolved).toArray()) || [];
+  const activeMistakeCount = activeMistakes.length;
+
   const navSections: NavSection[] = [
     {
       items: [
@@ -69,14 +72,21 @@ export const MainLayout: React.FC = () => {
       ]
     },
     {
-      title: currentLang === 'vi' ? 'HỌC TẬP & ÔN LUYỆN' : 'LEARN & PRACTICE',
+      title: currentLang === 'vi' ? 'Học tập & Luyện viết' : 'Learn & Practice',
       items: [
+        { 
+          key: '/writing-studio', 
+          icon: <PenTool size={17} />, 
+          label: currentLang === 'vi' ? 'Luyện viết câu' : 'Sentence Studio',
+          badge: activeMistakeCount > 0 ? `${activeMistakeCount} ${currentLang === 'vi' ? 'lỗi' : 'notes'}` : 'Studio',
+          badgeVariant: activeMistakeCount > 0 ? 'amber' : 'sky'
+        },
         { 
           key: '/vocabulary', 
           icon: <BookMarked size={17} />, 
           label: translate('vocabulary', currentLang),
-          badge: totalWords > 0 ? `${totalWords} ${currentLang === 'vi' ? 'từ' : 'words'}` : undefined,
-          badgeVariant: 'sky'
+          badge: totalWords > 0 ? `${totalWords}` : undefined,
+          badgeVariant: 'subtle'
         },
         { 
           key: '/grammar', 
@@ -87,22 +97,18 @@ export const MainLayout: React.FC = () => {
           key: '/flashcards', 
           icon: <Layers size={17} />, 
           label: translate('flashcards', currentLang),
-          badge: dueReviews > 0 ? `${dueReviews} ${currentLang === 'vi' ? 'cần ôn' : 'due'}` : 'SRS',
+          badge: dueReviews > 0 ? `${dueReviews}` : undefined,
           badgeVariant: dueReviews > 0 ? 'amber' : 'subtle'
         },
         { 
           key: '/quizzes', 
-          icon: <CheckSquare size={17} />, 
+          icon: <Gamepad2 size={17} />, 
           label: translate('quizzes', currentLang),
-          badge: 'Quiz',
-          badgeVariant: 'emerald'
         },
         { 
           key: '/listening', 
           icon: <Headphones size={17} />, 
           label: translate('listeningNav', currentLang),
-          badge: 'Audio',
-          badgeVariant: 'sky'
         },
       ]
     },
@@ -170,49 +176,47 @@ export const MainLayout: React.FC = () => {
         }
         .eng-sidebar-btn:focus-visible,
         .eng-sidebar-toggle:focus-visible {
-          outline: 2px solid #0284c7;
+          outline: 2px solid var(--primary);
           outline-offset: 2px;
         }
       `}</style>
 
       <Sider 
         theme={isDark ? 'dark' : 'light'} 
-        width={260}
+        width={252}
         collapsedWidth={72}
         collapsed={sidebarCollapsed}
         trigger={null}
         className="glass-sidebar"
         style={{ 
           position: 'relative', 
-          borderRight: isDark ? '1px solid rgba(56, 189, 248, 0.12)' : '1px solid #e0f2fe',
+          borderRight: '1px solid var(--surface-border)',
           display: 'flex',
           flexDirection: 'column',
           zIndex: 10,
-          background: isDark ? '#0c1322' : '#ffffff',
+          background: isDark ? '#081236' : '#FFFFFF',
         }}
       >
-        {/* Brand Header with Youthful Light Sky Blue Glow */}
+        {/* Brand Header — VNPT AI Palette */}
         <div style={{ 
           display: 'flex', 
           alignItems: 'center', 
           justifyContent: sidebarCollapsed ? 'center' : 'space-between',
-          gap: 8,
-          margin: sidebarCollapsed ? '18px 8px 14px' : '18px 10px 14px',
-          padding: sidebarCollapsed ? 8 : '10px 8px',
-          borderRadius: 14,
-          background: isDark 
-            ? 'linear-gradient(135deg, rgba(14, 165, 233, 0.12) 0%, rgba(56, 189, 248, 0.04) 100%)' 
-            : 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
-          border: isDark ? '1px solid rgba(56, 189, 248, 0.2)' : '1px solid rgba(14, 165, 233, 0.2)'
+          gap: 10,
+          margin: sidebarCollapsed ? '16px 8px 12px' : '16px 12px 12px',
+          padding: sidebarCollapsed ? 6 : '8px 10px',
+          borderRadius: 12,
+          background: isDark ? '#0B1F6B' : '#EAF1FF',
+          border: '1px solid var(--surface-border)'
         }}>
           {!sidebarCollapsed && <>
           <div style={{
             position: 'relative',
-            width: 36,
-            height: 36,
-            borderRadius: 10,
+            width: 32,
+            height: 32,
+            borderRadius: 8,
             overflow: 'hidden',
-            boxShadow: '0 4px 14px rgba(14, 165, 233, 0.3)',
+            border: '1px solid var(--surface-border)',
             flexShrink: 0
           }}>
             <img 
@@ -225,26 +229,18 @@ export const MainLayout: React.FC = () => {
               }} 
             />
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ 
-                fontWeight: 800, 
-                fontSize: '15px', 
-                color: isDark ? '#f0f9ff' : '#0369a1',
-                letterSpacing: '-0.3px' 
-              }}>
-                English Space
-              </span>
-              <span style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                background: '#0ea5e9',
-                boxShadow: '0 0 8px #0ea5e9'
-              }} />
-            </div>
-            <span style={{ fontSize: '11px', color: isDark ? '#7dd3fc' : '#0284c7', fontWeight: 600 }}>
-              ✦ AI Reading & SRS
+          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
+            <span style={{ 
+              fontWeight: 700, 
+              fontSize: '14px', 
+              color: 'var(--text-primary)',
+              letterSpacing: '-0.02em',
+              lineHeight: 1.2
+            }}>
+              English Space
+            </span>
+            <span style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 500 }}>
+              Reading & Writing Studio
             </span>
           </div>
           </>}
@@ -261,30 +257,28 @@ export const MainLayout: React.FC = () => {
               aria-expanded={!sidebarCollapsed}
               style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                width: 36, height: 36, flexShrink: 0, cursor: 'pointer',
-                borderRadius: 10,
-                border: isDark ? '1px solid rgba(56, 189, 248, 0.25)' : '1px solid #bae6fd',
-                background: isDark ? 'rgba(14, 165, 233, 0.12)' : '#ffffff',
-                color: isDark ? '#7dd3fc' : '#0284c7',
+                width: 30, height: 30, flexShrink: 0, cursor: 'pointer',
+                borderRadius: 8,
+                border: '1px solid var(--surface-border)',
+                background: 'var(--surface-card)',
+                color: 'var(--text-secondary)',
               }}
             >
-              {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+              {sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
             </button>
           </Tooltip>
         </div>
 
-        {/* Modern Youthful Sidebar Navigation */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: '4px 10px' }}>
+        {/* Clean Sidebar Navigation */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '4px 12px' }}>
           {navSections.map((section, sIdx) => (
-            <div key={sIdx} style={{ marginBottom: 14 }}>
+            <div key={sIdx} style={{ marginBottom: 16 }}>
               {section.title && !sidebarCollapsed && (
                 <div style={{
-                  padding: '6px 10px 4px 10px',
-                  fontSize: '10px',
-                  fontWeight: 800,
-                  letterSpacing: '0.8px',
-                  color: isDark ? '#64748b' : '#94a3b8',
-                  textTransform: 'uppercase'
+                  padding: '4px 10px 6px 10px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  color: 'var(--text-muted)',
                 }}>
                   {section.title}
                 </div>
@@ -307,31 +301,20 @@ export const MainLayout: React.FC = () => {
                         alignItems: 'center',
                         justifyContent: sidebarCollapsed ? 'center' : 'space-between',
                         padding: sidebarCollapsed ? '8px' : '8px 10px',
-                        borderRadius: 12,
+                        borderRadius: 10,
                         cursor: 'pointer',
                         userSelect: 'none',
                         position: 'relative',
-                        background: isSelected
-                          ? isDark
-                            ? 'linear-gradient(90deg, rgba(14, 165, 233, 0.2) 0%, rgba(56, 189, 248, 0.08) 100%)'
-                            : 'linear-gradient(90deg, #f0f9ff 0%, #e0f2fe 100%)'
-                          : 'transparent',
+                        background: isSelected ? 'var(--primary-light)' : 'transparent',
                         border: isSelected
-                          ? isDark
-                            ? '1px solid rgba(56, 189, 248, 0.3)'
-                            : '1px solid rgba(14, 165, 233, 0.28)'
+                          ? `1px solid ${isDark ? 'rgba(33, 199, 245, 0.28)' : '#C7D8FA'}`
                           : '1px solid transparent',
-                        boxShadow: isSelected
-                          ? isDark
-                            ? '0 2px 10px rgba(14, 165, 233, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.06)'
-                            : '0 2px 8px rgba(14, 165, 233, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.8)'
-                          : 'none',
                       }}
                       onMouseEnter={(e) => {
                         if (!isSelected) {
-                          e.currentTarget.style.background = isDark 
-                            ? 'rgba(255, 255, 255, 0.04)' 
-                            : 'rgba(14, 165, 233, 0.05)';
+                          e.currentTarget.style.background = isDark
+                            ? 'rgba(216, 226, 255, 0.06)'
+                            : '#F5F7FC';
                         }
                       }}
                       onMouseLeave={(e) => {
@@ -340,52 +323,20 @@ export const MainLayout: React.FC = () => {
                         }
                       }}
                     >
-                      {/* Active Indicator Bar */}
-                      {isSelected && (
-                        <span
-                          style={{
-                            position: 'absolute',
-                            left: 0,
-                            top: '22%',
-                            bottom: '22%',
-                            width: 3.5,
-                            borderRadius: '0 4px 4px 0',
-                            background: '#0ea5e9',
-                            boxShadow: '0 0 8px rgba(14, 165, 233, 0.8)',
-                          }}
-                        />
-                      )}
-
-                      {/* Icon Squircle + Label */}
+                      {/* Icon + Label */}
                       <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <span
                           style={{
-                            width: 32,
-                            height: 32,
-                            borderRadius: 9,
+                            width: 28,
+                            height: 28,
+                            borderRadius: 7,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             flexShrink: 0,
-                            background: isSelected
-                              ? 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)'
-                              : isDark
-                                ? 'rgba(255, 255, 255, 0.05)'
-                                : '#f8fafc',
-                            color: isSelected
-                              ? '#ffffff'
-                              : isDark
-                                ? '#94a3b8'
-                                : '#0284c7',
-                            border: isSelected
-                              ? '1px solid rgba(255, 255, 255, 0.25)'
-                              : isDark
-                                ? '1px solid rgba(255, 255, 255, 0.06)'
-                                : '1px solid #e0f2fe',
-                            boxShadow: isSelected
-                              ? '0 3px 10px rgba(14, 165, 233, 0.35)'
-                              : 'none',
-                            transition: 'all 0.18s ease',
+                            background: isSelected ? 'var(--primary)' : 'transparent',
+                            color: isSelected ? (isDark ? '#0B0E14' : '#FFFFFF') : 'var(--text-secondary)',
+                            transition: 'all 0.15s ease',
                           }}
                         >
                           {item.icon}
@@ -394,15 +345,9 @@ export const MainLayout: React.FC = () => {
                         {!sidebarCollapsed && <span
                           style={{
                             fontSize: '13px',
-                            fontWeight: isSelected ? 700 : 500,
-                            color: isSelected
-                              ? isDark
-                                ? '#f0f9ff'
-                                : '#0369a1'
-                              : isDark
-                                ? '#94a3b8'
-                                : '#475569',
-                            letterSpacing: '-0.1px'
+                            fontWeight: isSelected ? 600 : 500,
+                            color: isSelected ? 'var(--primary)' : 'var(--text-secondary)',
+                            letterSpacing: '-0.01em'
                           }}
                         >
                           {item.label}
@@ -414,32 +359,25 @@ export const MainLayout: React.FC = () => {
                         {item.badge && (
                           <span
                             style={{
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              padding: '2px 6px',
-                              borderRadius: 6,
-                              lineHeight: 1.2,
+                              fontSize: '11px',
+                              fontWeight: 600,
+                              padding: '1px 7px',
+                              borderRadius: 999,
+                              lineHeight: 1.4,
                               background: item.badgeVariant === 'amber'
-                                ? (isDark ? 'rgba(245, 158, 11, 0.2)' : '#fef3c7')
+                                ? 'var(--accent-orange-light)'
                                 : item.badgeVariant === 'emerald'
-                                  ? (isDark ? 'rgba(16, 185, 129, 0.2)' : '#d1fae5')
+                                  ? 'var(--accent-emerald-light)'
                                   : item.badgeVariant === 'sky'
-                                    ? (isDark ? 'rgba(14, 165, 233, 0.2)' : '#e0f2fe')
-                                    : (isDark ? 'rgba(255, 255, 255, 0.06)' : '#f1f5f9'),
+                                    ? 'var(--primary-light)'
+                                    : 'var(--surface-subtle)',
                               color: item.badgeVariant === 'amber'
-                                ? (isDark ? '#fbbf24' : '#b45309')
+                                ? 'var(--accent-orange)'
                                 : item.badgeVariant === 'emerald'
-                                  ? (isDark ? '#34d399' : '#047857')
+                                  ? 'var(--accent-emerald)'
                                   : item.badgeVariant === 'sky'
-                                    ? (isDark ? '#38bdf8' : '#0284c7')
-                                    : (isDark ? '#94a3b8' : '#64748b'),
-                              border: item.badgeVariant === 'amber'
-                                ? '1px solid rgba(245, 158, 11, 0.3)'
-                                : item.badgeVariant === 'emerald'
-                                  ? '1px solid rgba(16, 185, 129, 0.3)'
-                                  : item.badgeVariant === 'sky'
-                                    ? '1px solid rgba(14, 165, 233, 0.3)'
-                                    : '1px solid transparent',
+                                    ? 'var(--primary)'
+                                    : 'var(--text-secondary)',
                             }}
                           >
                             {item.badge}
@@ -449,8 +387,8 @@ export const MainLayout: React.FC = () => {
                         {isSelected && (
                           <ChevronRight 
                             size={14} 
-                            color={isDark ? '#38bdf8' : '#0284c7'} 
-                            strokeWidth={2.5}
+                            color="var(--primary)" 
+                            strokeWidth={2.2}
                           />
                         )}
                       </span>}
@@ -465,12 +403,12 @@ export const MainLayout: React.FC = () => {
         
         {/* Sidebar Footer Controls */}
         <div style={{
-          padding: sidebarCollapsed ? '14px 10px' : '14px 14px',
-          borderTop: isDark ? '1px solid rgba(56, 189, 248, 0.12)' : '1px solid #e0f2fe',
+          padding: sidebarCollapsed ? '12px 10px' : '12px 14px',
+          borderTop: '1px solid var(--surface-border)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
-          background: isDark ? 'rgba(12, 19, 34, 0.6)' : 'rgba(240, 249, 255, 0.5)'
+          gap: 8,
+          background: isDark ? '#07102E' : '#F5F7FC'
         }}>
           <div style={{ display: 'flex', flexDirection: sidebarCollapsed ? 'column' : 'row', gap: 8 }}>
             <Tooltip title={currentLang === 'vi' ? 'Đổi ngôn ngữ' : 'Change language'}>
@@ -478,24 +416,24 @@ export const MainLayout: React.FC = () => {
                 type="default"
                 onClick={() => saveSettings({ language: currentLang === 'vi' ? 'en' : 'vi' })}
                 aria-label={currentLang === 'vi' ? 'Đổi ngôn ngữ' : 'Change language'}
-                icon={<Globe size={14} color="#0284c7" />}
+                icon={<Globe size={14} color="var(--primary)" />}
                 style={{
                   flex: sidebarCollapsed ? undefined : 1,
                   width: sidebarCollapsed ? '100%' : undefined,
-                  borderRadius: 10,
-                  borderColor: isDark ? 'rgba(14, 165, 233, 0.3)' : 'rgba(14, 165, 233, 0.25)',
-                  background: isDark ? 'rgba(14, 165, 233, 0.1)' : 'rgba(14, 165, 233, 0.06)',
-                  color: isDark ? '#38bdf8' : '#0284c7',
-                  fontWeight: 700,
+                  borderRadius: 8,
+                  borderColor: 'var(--surface-border)',
+                  background: 'var(--surface-card)',
+                  color: 'var(--text-primary)',
+                  fontWeight: 600,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 6,
-                  height: 36,
+                  height: 34,
                   fontSize: '12px'
                 }}
               >
-                {!sidebarCollapsed && (currentLang === 'vi' ? 'VI' : 'EN')}
+                {!sidebarCollapsed && (currentLang === 'vi' ? 'Tiếng Việt' : 'English')}
               </Button>
             </Tooltip>
 
@@ -506,16 +444,16 @@ export const MainLayout: React.FC = () => {
                 aria-label={isDark
                   ? (currentLang === 'vi' ? 'Chuyển giao diện Sáng' : 'Switch to Light')
                   : (currentLang === 'vi' ? 'Chuyển giao diện Tối' : 'Switch to Dark')}
-                icon={isDark ? <Sun size={15} color="#fbbf24" /> : <Moon size={15} color="#0284c7" />}
+                icon={isDark ? <Sun size={15} color="#FBBF24" /> : <Moon size={15} color="var(--text-secondary)" />}
                 style={{
-                  borderRadius: 10,
-                  borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#e0f2fe',
-                  background: isDark ? 'rgba(255, 255, 255, 0.05)' : '#ffffff',
+                  borderRadius: 8,
+                  borderColor: 'var(--surface-border)',
+                  background: 'var(--surface-card)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  width: sidebarCollapsed ? '100%' : 38,
-                  height: 36,
+                  width: sidebarCollapsed ? '100%' : 36,
+                  height: 34,
                 }}
               />
             </Tooltip>
@@ -523,16 +461,11 @@ export const MainLayout: React.FC = () => {
 
           {!sidebarCollapsed && <div style={{
             fontSize: '11px', 
-            color: isDark ? '#7dd3fc' : '#0369a1', 
+            color: 'var(--text-muted)', 
             textAlign: 'center',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
             fontWeight: 500
           }}>
-            <Sparkles size={11} color="#0ea5e9" />
-            <span>Shift + Bôi đen để tra cứu</span>
+            Alt+B: Song ngữ · Shift: Tra từ
           </div>}
         </div>
       </Sider>
@@ -540,26 +473,26 @@ export const MainLayout: React.FC = () => {
       <Layout style={{ background: 'transparent', position: 'relative', overflow: 'hidden' }}>
         <GeometricBackground isDark={isDark} variant="full" />
 
-        {/* Top Header Bar across all admin pages */}
+        {/* Top Header Bar */}
         <div style={{
           position: 'relative',
           zIndex: 1,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '14px 32px',
+          padding: '12px 32px',
           gap: 16,
           flexWrap: 'wrap',
-          borderBottom: isDark ? '1px solid rgba(56, 189, 248, 0.12)' : '1px solid rgba(224, 242, 254, 0.8)',
-          background: isDark ? 'rgba(11, 15, 25, 0.7)' : 'rgba(255, 255, 255, 0.75)',
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)',
+          borderBottom: '1px solid var(--surface-border)',
+          background: isDark ? 'rgba(7, 16, 46, 0.88)' : 'rgba(255, 255, 255, 0.9)',
+          backdropFilter: 'blur(12px)',
+          WebkitBackdropFilter: 'blur(12px)',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ 
               fontSize: 12, 
-              fontWeight: 600, 
-              color: isDark ? '#64748b' : '#94a3b8',
+              fontWeight: 500, 
+              color: 'var(--text-muted)',
               display: 'flex',
               alignItems: 'center',
               gap: 6
@@ -568,15 +501,11 @@ export const MainLayout: React.FC = () => {
             </span>
             <span style={{ 
               fontSize: 13, 
-              fontWeight: 700, 
-              color: isDark ? '#f0f9ff' : '#0369a1',
+              fontWeight: 600, 
+              color: 'var(--text-primary)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 6,
-              background: isDark ? 'rgba(14, 165, 233, 0.15)' : 'rgba(14, 165, 233, 0.08)',
-              padding: '4px 12px',
-              borderRadius: 8,
-              border: isDark ? '1px solid rgba(56, 189, 248, 0.25)' : '1px solid rgba(14, 165, 233, 0.2)'
             }}>
               {allItems.find(m => m.key === location.pathname)?.icon}
               <span>{currentTitle}</span>

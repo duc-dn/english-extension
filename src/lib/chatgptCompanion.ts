@@ -8,13 +8,38 @@ export interface ChatGPTStatus {
   error?: string;
 }
 
+export type CompanionPath =
+  | '/status'
+  | '/login'
+  | '/logout'
+  | '/models'
+  | '/response'
+  | '/antigravity/status'
+  | '/antigravity/login'
+  | '/antigravity/logout'
+  | '/antigravity/models'
+  | '/antigravity/response';
+
+export interface CompanionTransport {
+  start: () => Promise<{ pairingToken: string }>;
+  request: (request: { path: CompanionPath; body?: unknown; token: string }) => Promise<unknown>;
+}
+
+let directTransport: CompanionTransport | null = null;
+
+export function setCompanionTransport(transport: CompanionTransport | null): void {
+  directTransport = transport;
+}
+
 async function pairingCode(): Promise<string> {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) {
     return window.localStorage.getItem('chatgpt_pairing_code') || '';
   }
   const data = await chrome.storage.local.get('chatgpt_pairing_code');
   if (typeof data.chatgpt_pairing_code === 'string' && data.chatgpt_pairing_code) return data.chatgpt_pairing_code;
-  const reply = await chrome.runtime.sendMessage({ action: 'CHATGPT_COMPANION_START' });
+  const reply = directTransport
+    ? await directTransport.start()
+    : await chrome.runtime.sendMessage({ action: 'CHATGPT_COMPANION_START' });
   if (!reply?.pairingToken) throw new Error(reply?.error || 'Không khởi động được ChatGPT companion.');
   await chrome.storage.local.set({ chatgpt_pairing_code: reply.pairingToken });
   return reply.pairingToken;
@@ -28,9 +53,14 @@ export async function savePairingCode(code: string): Promise<void> {
   }
 }
 
-export async function companionRequest<T>(path: '/status' | '/login' | '/logout' | '/models' | '/response' | '/antigravity/status' | '/antigravity/login' | '/antigravity/logout' | '/antigravity/models' | '/antigravity/response', body?: unknown): Promise<T> {
+export async function companionRequest<T>(path: CompanionPath, body?: unknown): Promise<T> {
   const token = await pairingCode();
   if (!token) throw new Error('Hãy cài AI native host hoặc nhập mã ghép nối thủ công.');
+  if (directTransport) {
+    const reply = (await directTransport.request({ path, body, token })) as T & { error?: string };
+    if (reply?.error) throw new Error(reply.error);
+    return reply as T;
+  }
   if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
     throw new Error('Kết nối AI companion chỉ hoạt động trong extension Chrome.');
   }

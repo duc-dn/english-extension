@@ -12,7 +12,11 @@ import {
   searchGrammarWithAI,
   generateVocabularyByTopicWithAI,
   getAIDailyInsight,
-  polishWritingWithAI
+  polishWritingWithAI,
+  summarizePageAndExtractTerms,
+  evaluateSentencePracticeWithAI,
+  generateWritingDrillPromptWithAI,
+  classifyWordsPartOfSpeechWithAI
 } from './translator';
 import { saveSettings, clearMockStorage } from './settings';
 
@@ -882,6 +886,154 @@ describe('testAIConnection', () => {
 
       expect(res.improvedText).toContain('by 3 PM');
       expect(capturedBody.messages[0].content).toContain('thêm deadline 3h chiều và lời cảm ơn');
+    });
+
+    it('supports vi_to_en mode and parses markdown-fenced JSON', async () => {
+      await saveSettings({
+        ai_provider: 'deepseek',
+        deepseek_auth_type: 'local_proxy',
+        deepseek_proxy_url: 'http://127.0.0.1:9655'
+      });
+
+      let capturedBody: any = null;
+      (globalThis.fetch as any).mockImplementation(async (_url: string, opts: any) => {
+        capturedBody = JSON.parse(opts.body);
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            choices: [{
+              message: {
+                content: '```json\n{"improvedText":"Could we reschedule our meeting to tomorrow morning?","originalText":"mình dời lịch họp sang sáng mai nhé","tone":"professional","corrections":[],"explanation":"Đã chuyển sang tiếng Anh công sở tự nhiên."}\n```'
+              }
+            }]
+          })
+        };
+      });
+
+      const res = await polishWritingWithAI(
+        'mình dời lịch họp sang sáng mai nhé',
+        'professional',
+        undefined,
+        undefined,
+        'vi_to_en'
+      );
+
+      expect(res.improvedText).toContain('reschedule our meeting');
+      expect(capturedBody.messages[0].content).toContain('tiếng Việt');
+    });
+  });
+
+  describe('summarizePageAndExtractTerms & Sentence Studio AI helpers', () => {
+    it('summarizes a page and extracts key terms cleanly from fenced JSON', async () => {
+      await saveSettings({
+        ai_provider: 'deepseek',
+        deepseek_auth_type: 'local_proxy',
+        deepseek_proxy_url: 'http://127.0.0.1:9655'
+      });
+
+      (globalThis.fetch as any).mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({
+          choices: [{
+            message: {
+              content: '```json\n{"summary":["Điểm 1","Điểm 2"],"keyTerms":[{"word":"idempotent","phonetic":"/ˌaɪ.dɛmˈpoʊ.tənt/","partOfSpeech":"adjective","meaning":"lũy đẳng","contextSentence":"PUT requests should be idempotent."}]}\n```'
+            }
+          }]
+        })
+      });
+
+      const res = await summarizePageAndExtractTerms('REST API Guide', 'PUT requests should be idempotent...');
+      expect(res.summary).toEqual(['Điểm 1', 'Điểm 2']);
+      expect(res.keyTerms).toHaveLength(1);
+      expect(res.keyTerms[0].word).toBe('idempotent');
+    });
+
+    it('evaluates sentence practice and clamps score between 0 and 10', async () => {
+      await saveSettings({
+        ai_provider: 'deepseek',
+        deepseek_auth_type: 'local_proxy',
+        deepseek_proxy_url: 'http://127.0.0.1:9655'
+      });
+
+      (globalThis.fetch as any).mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                score: 12,
+                naturalnessLabel: 'Tự nhiên',
+                correctedSentence: 'We need to deploy the hotfix before noon.',
+                nativeAlternatives: ['Let us ship the hotfix before midday.'],
+                corrections: [{ original: 'do deploy', replacement: 'deploy', reason: 'Không cần do trước deploy', category: 'grammar' }],
+                feedback: 'Câu rõ nghĩa, chỉ cần bỏ từ thừa.'
+              })
+            }
+          }]
+        })
+      });
+
+      const evaluation = await evaluateSentencePracticeWithAI({
+        userSentence: 'We need to do deploy the hotfix before noon.',
+        targetWords: ['deploy'],
+        scenario: 'Slack / Chat',
+      });
+      expect(evaluation.score).toBe(10);
+      expect(evaluation.correctedSentence).toBe('We need to deploy the hotfix before noon.');
+      expect(evaluation.corrections).toHaveLength(1);
+    });
+
+    it('generates a realistic writing drill prompt', async () => {
+      await saveSettings({
+        ai_provider: 'deepseek',
+        deepseek_auth_type: 'local_proxy',
+        deepseek_proxy_url: 'http://127.0.0.1:9655'
+      });
+
+      (globalThis.fetch as any).mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                vietnamesePrompt: 'Nhờ bạn kiểm tra lại tài liệu thiết kế trước 4h chiều nay nhé.',
+                hint: 'Could you please review...',
+                focusNote: 'Dùng lời nhờ lịch sự trong môi trường công sở.'
+              })
+            }
+          }]
+        })
+      });
+
+      const drill = await generateWritingDrillPromptWithAI({ scenario: 'Work Email', level: 'B2' });
+      expect(drill.vietnamesePrompt).toContain('tài liệu thiết kế');
+      expect(drill.hint).toContain('Could you please');
+    });
+
+    it('classifies a batch of existing words into part-of-speech labels', async () => {
+      await saveSettings({
+        ai_provider: 'deepseek',
+        deepseek_auth_type: 'local_proxy',
+        deepseek_proxy_url: 'http://127.0.0.1:9655'
+      });
+
+      (globalThis.fetch as any).mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({
+          choices: [{
+            message: {
+              content: '```json\n{"1":"verb","2":"noun","3":"phrase"}\n```'
+            }
+          }]
+        })
+      });
+
+      const res = await classifyWordsPartOfSpeechWithAI([
+        { id: '1', word: 'accelerates', meaning: 'tăng tốc' },
+        { id: '2', word: 'reservation', meaning: 'đặt trước' },
+        { id: '3', word: 'non-preemptible workers', meaning: 'worker không thể ngắt ưu tiên' },
+      ]);
+      expect(res).toEqual({ '1': 'verb', '2': 'noun', '3': 'phrase' });
     });
   });
 

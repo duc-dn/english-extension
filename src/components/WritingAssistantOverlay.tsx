@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { 
   Sparkles, Check, Copy, X, ArrowRight, RefreshCw, 
   ChevronDown, ChevronUp, Volume2, Briefcase, 
-  Zap, MessageSquare, CheckCheck, Lightbulb, Eye, EyeOff
+  Zap, MessageSquare, CheckCheck, Lightbulb, Eye, EyeOff, Languages, GitCompare
 } from 'lucide-react';
-import type { WritingTone, WritingPolishResult } from '../lib/translator';
+import type { WritingTone, WritingPolishResult, WritingMode } from '../lib/translator';
 import { hasRuntimeError, isExtensionContextValid } from '../lib/extensionContext';
+import { computeWordDiff, containsVietnamese } from '../lib/wordDiff';
 
 interface ToneOption {
   id: WritingTone;
@@ -53,10 +54,12 @@ const TONES: ToneOption[] = [
 
 export const WritingAssistantOverlay: React.FC = () => {
   const [enabled, setEnabled] = useState(true);
+  const [themePref, setThemePref] = useState<'light' | 'dark' | 'system'>('system');
   const [activeEl, setActiveEl] = useState<HTMLElement | null>(null);
   const [fabPos, setFabPos] = useState<{ x: number; y: number } | null>(null);
   const [fabHovered, setFabHovered] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
+  const [writingMode, setWritingMode] = useState<WritingMode>('polish');
   const [tone, setTone] = useState<WritingTone>('professional');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<WritingPolishResult | null>(null);
@@ -65,22 +68,74 @@ export const WritingAssistantOverlay: React.FC = () => {
   const [replaced, setReplaced] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
+  const [showDiff, setShowDiff] = useState(true);
+  const [loggedMistakeCount, setLoggedMistakeCount] = useState(0);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
+
+  const isDark = themePref === 'dark' || (
+    themePref === 'system' &&
+    typeof window !== 'undefined' &&
+    window.matchMedia &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches
+  );
+
+  // VNPT AI brand palette for the web overlay
+  const ui = useMemo(() => (isDark ? {
+    bg: '#0B1742',
+    bgSubtle: '#11225A',
+    border: 'rgba(216, 226, 255, 0.14)',
+    borderStrong: 'rgba(216, 226, 255, 0.22)',
+    text: '#EEF3FF',
+    textMuted: '#D8E2FF',
+    primary: '#21C7F5',
+    primarySolid: '#1E5BD6',
+    primaryBg: 'rgba(33, 199, 245, 0.14)',
+    emerald: '#34D399',
+    emeraldBg: 'rgba(52, 211, 153, 0.14)',
+    rose: '#F87171',
+    roseBg: 'rgba(248, 113, 113, 0.14)',
+    amber: '#FBBF24',
+    amberBg: 'rgba(251, 191, 36, 0.14)',
+    shadow: '0 20px 44px -10px rgba(4, 10, 30, 0.78), 0 0 0 1px rgba(216, 226, 255, 0.08)',
+  } : {
+    bg: '#FFFFFF',
+    bgSubtle: '#F5F7FC',
+    border: '#D9DEEC',
+    borderStrong: '#BFC9E2',
+    text: '#0A1430',
+    textMuted: '#485081',
+    primary: '#1E5BD6',
+    primarySolid: '#1E5BD6',
+    primaryBg: '#EAF1FF',
+    emerald: '#059669',
+    emeraldBg: '#ECFDF5',
+    rose: '#DC2626',
+    roseBg: '#FEF2F2',
+    amber: '#D97706',
+    amberBg: '#FFFBEB',
+    shadow: '0 20px 44px -12px rgba(11, 31, 107, 0.18), 0 0 0 1px rgba(11, 31, 107, 0.06)',
+  }), [isDark]);
 
   // Check setting from chrome sync storage
   useEffect(() => {
     if (isExtensionContextValid() && chrome.storage?.sync) {
       try {
-        chrome.storage.sync.get({ enable_writing_assistant: true }, (items) => {
+        chrome.storage.sync.get({ enable_writing_assistant: true, theme: 'system' }, (items) => {
           if (hasRuntimeError()) return;
           setEnabled(items.enable_writing_assistant !== false);
+          if (items.theme === 'light' || items.theme === 'dark' || items.theme === 'system') {
+            setThemePref(items.theme);
+          }
         });
 
         const onStorageChanged = (changes: any, area: string) => {
           if (!isExtensionContextValid()) return;
           if (area === 'sync' && changes.enable_writing_assistant !== undefined) {
             setEnabled(changes.enable_writing_assistant.newValue !== false);
+          }
+          if (area === 'sync' && changes.theme !== undefined) {
+            setThemePref(changes.theme.newValue || 'system');
           }
         };
         chrome.storage.onChanged.addListener(onStorageChanged);
@@ -285,7 +340,11 @@ export const WritingAssistantOverlay: React.FC = () => {
     };
   }, [enabled, activeEl, isOpen]);
 
-  const handlePolish = (selectedTone: WritingTone = tone, promptText: string = customPrompt) => {
+  const handlePolish = (
+    selectedTone: WritingTone = tone,
+    promptText: string = customPrompt,
+    selectedMode: WritingMode = writingMode
+  ) => {
     if (!activeEl) return;
     const text = getElementText(activeEl);
     if (!text.trim()) return;
@@ -295,6 +354,7 @@ export const WritingAssistantOverlay: React.FC = () => {
     setResult(null);
     setReplaced(false);
     setShowOriginal(false);
+    setLoggedMistakeCount(0);
     if (window.speechSynthesis) {
       window.speechSynthesis.cancel();
       setIsPlayingAudio(false);
@@ -308,7 +368,8 @@ export const WritingAssistantOverlay: React.FC = () => {
             payload: {
               text,
               tone: selectedTone,
-              customInstruction: promptText.trim() || undefined
+              customInstruction: promptText.trim() || undefined,
+              mode: selectedMode,
             }
           },
           (res) => {
@@ -319,6 +380,33 @@ export const WritingAssistantOverlay: React.FC = () => {
             }
             if (res && res.ok && res.result) {
               setResult(res.result);
+              const corrections = Array.isArray(res.result.corrections) ? res.result.corrections : [];
+              if (corrections.length > 0 && selectedMode === 'polish') {
+                try {
+                  chrome.runtime.sendMessage(
+                    {
+                      action: 'LOG_WRITING_MISTAKES',
+                      payload: {
+                        items: corrections.map((c: any) => ({
+                          original: c.original,
+                          replacement: c.replacement,
+                          reason: c.reason,
+                          category: c.category,
+                          source: 'copilot',
+                          exampleSentence: res.result.improvedText,
+                        })),
+                      },
+                    },
+                    (logRes) => {
+                      if (!hasRuntimeError() && logRes?.ok && logRes.count > 0) {
+                        setLoggedMistakeCount(logRes.count);
+                      }
+                    }
+                  );
+                } catch {
+                  // Ignore background logging errors
+                }
+              }
             } else {
               setErrorMsg(res?.error || 'Không thể kết nối AI để nâng cấp câu văn.');
             }
@@ -337,13 +425,23 @@ export const WritingAssistantOverlay: React.FC = () => {
   const openPolishModal = (e: React.MouseEvent) => {
     e.stopPropagation();
     e.preventDefault();
+    const text = activeEl ? getElementText(activeEl) : '';
+    const detectedMode: WritingMode = containsVietnamese(text) ? 'vi_to_en' : 'polish';
+    setWritingMode(detectedMode);
+    setShowDiff(detectedMode === 'polish');
     setIsOpen(true);
-    handlePolish(tone, customPrompt);
+    handlePolish(tone, customPrompt, detectedMode);
   };
 
   const handleToneChange = (newTone: WritingTone) => {
     setTone(newTone);
-    handlePolish(newTone, customPrompt);
+    handlePolish(newTone, customPrompt, writingMode);
+  };
+
+  const handleModeChange = (newMode: WritingMode) => {
+    setWritingMode(newMode);
+    setShowDiff(newMode === 'polish');
+    handlePolish(tone, customPrompt, newMode);
   };
 
   const handleSpeak = (text: string) => {
@@ -530,7 +628,7 @@ export const WritingAssistantOverlay: React.FC = () => {
         }
       `}</style>
 
-      {/* Floating Action Badge on Active Input (Minimal Circular Icon) */}
+      {/* Floating Action Badge on Active Input — Editorial Cobalt */}
       {fabPos && !isOpen && (
         <div
           onClick={openPolishModal}
@@ -544,26 +642,26 @@ export const WritingAssistantOverlay: React.FC = () => {
             width: 26,
             height: 26,
             borderRadius: '50%',
-            background: 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-            color: '#ffffff',
+            background: '#1E5BD6',
+            color: '#FFFFFF',
             cursor: 'pointer',
-            animation: 'engFabGlow 2.5s infinite ease-in-out',
+            boxShadow: '0 4px 12px rgba(30, 91, 214, 0.35)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             userSelect: 'none',
-            transform: fabHovered ? 'scale(1.12)' : 'scale(1)',
-            transition: 'transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease',
+            transform: fabHovered ? 'scale(1.1)' : 'scale(1)',
+            transition: 'transform 0.16s ease, box-shadow 0.16s ease',
             border: '1px solid rgba(255, 255, 255, 0.25)',
             boxSizing: 'border-box',
           }}
-          title="Nâng cấp tiếng Anh với AI (Grammar & Polish)"
+          title="AI Writing Copilot — Sửa tiếng Anh hoặc dịch Việt → Anh"
         >
-          <Sparkles size={13} color="#ffffff" />
+          <Sparkles size={13} color="#FFFFFF" />
         </div>
       )}
 
-      {/* Floating Writing Polish Modal */}
+      {/* Floating Writing Polish Modal — Editorial Studio */}
       {isOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
@@ -571,93 +669,65 @@ export const WritingAssistantOverlay: React.FC = () => {
             position: 'fixed',
             right: 24,
             bottom: 24,
-            width: 360,
+            width: 392,
             maxHeight: '86vh',
             overflowY: 'auto',
-            background: 'linear-gradient(175deg, rgba(15, 23, 42, 0.97) 0%, rgba(10, 15, 29, 0.99) 100%)',
-            backdropFilter: 'blur(28px) saturate(190%)',
-            WebkitBackdropFilter: 'blur(28px) saturate(190%)',
-            border: '1px solid rgba(255, 255, 255, 0.12)',
+            background: ui.bg,
+            border: `1px solid ${ui.border}`,
             borderRadius: 16,
-            boxShadow: '0 24px 56px -10px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(99, 102, 241, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.18)',
+            boxShadow: ui.shadow,
             zIndex: 2147483647,
             padding: 16,
-            color: '#ffffff',
+            color: ui.text,
             fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
             fontSize: 12,
-            lineHeight: 1.45,
-            animation: 'engModalIn 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+            lineHeight: 1.5,
+            animation: 'engModalIn 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
             boxSizing: 'border-box',
           }}
         >
-          {/* Ambient Top Glow */}
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 30,
-              right: 30,
-              height: 2,
-              background: `linear-gradient(90deg, transparent, ${currentToneObj.accent}, transparent)`,
-              opacity: 0.9,
-              borderRadius: '2px 2px 0 0',
-            }}
-          />
-
           {/* Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <div
                 style={{
-                  width: 22,
-                  height: 22,
-                  borderRadius: 6,
-                  background: 'linear-gradient(135deg, rgba(99, 102, 241, 0.3) 0%, rgba(168, 85, 247, 0.3) 100%)',
-                  border: '1px solid rgba(168, 85, 247, 0.35)',
+                  width: 24,
+                  height: 24,
+                  borderRadius: 7,
+                  background: ui.primaryBg,
+                  border: `1px solid ${ui.border}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
               >
-                <Sparkles size={12} color="#c084fc" />
+                <Sparkles size={13} color={ui.primary} />
               </div>
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 800, color: '#f8fafc', letterSpacing: '0.2px', display: 'flex', alignItems: 'center', gap: 5 }}>
-                  AI Writing Copilot
-                  <span style={{ 
-                    fontSize: 9.5, 
-                    fontWeight: 700, 
-                    color: currentToneObj.accent, 
-                    background: 'rgba(255, 255, 255, 0.06)',
-                    padding: '1px 5px',
-                    borderRadius: 4,
-                    border: `1px solid ${currentToneObj.accent}40`
-                  }}>
-                    {currentToneObj.sub}
-                  </span>
-                </div>
+              <div style={{ fontSize: 13, fontWeight: 700, color: ui.text, letterSpacing: '-0.01em', display: 'flex', alignItems: 'center', gap: 6 }}>
+                Writing Copilot
+                <span style={{ 
+                  fontSize: 10, 
+                  fontWeight: 600, 
+                  color: ui.primary, 
+                  background: ui.primaryBg,
+                  padding: '1px 6px',
+                  borderRadius: 999,
+                }}>
+                  {writingMode === 'vi_to_en' ? 'Việt → Anh' : currentToneObj.sub}
+                </span>
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ fontSize: 9.5, color: '#64748b', fontWeight: 600 }}>Esc</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 10, color: ui.textMuted, fontWeight: 500 }}>Esc</span>
               <div 
                 onClick={() => setIsOpen(false)}
                 style={{ 
                   cursor: 'pointer', 
-                  color: '#94a3b8', 
+                  color: ui.textMuted, 
                   padding: 4, 
                   display: 'flex',
                   borderRadius: 6,
-                  transition: 'background 0.15s ease, color 0.15s ease',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = '#ffffff';
-                  e.currentTarget.style.background = 'rgba(255, 255, 255, 0.1)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = '#94a3b8';
-                  e.currentTarget.style.background = 'transparent';
                 }}
                 title="Đóng (Esc)"
               >
@@ -666,16 +736,73 @@ export const WritingAssistantOverlay: React.FC = () => {
             </div>
           </div>
 
-          {/* Tone Selector: Interactive Segmented Pill Bar */}
+          {/* Mode Switcher: Polish EN vs VI -> EN */}
+          <div style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 4,
+            marginBottom: 10,
+            background: ui.bgSubtle,
+            border: `1px solid ${ui.border}`,
+            padding: 3,
+            borderRadius: 9,
+          }}>
+            <button
+              type="button"
+              onClick={() => handleModeChange('polish')}
+              disabled={loading}
+              style={{
+                background: writingMode === 'polish' ? ui.bg : 'transparent',
+                color: writingMode === 'polish' ? ui.primary : ui.textMuted,
+                border: writingMode === 'polish' ? `1px solid ${ui.border}` : '1px solid transparent',
+                borderRadius: 6,
+                padding: '5px 8px',
+                fontSize: 11,
+                fontWeight: writingMode === 'polish' ? 700 : 500,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+              }}
+            >
+              <Sparkles size={11} />
+              <span>Sửa tiếng Anh</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleModeChange('vi_to_en')}
+              disabled={loading}
+              style={{
+                background: writingMode === 'vi_to_en' ? ui.bg : 'transparent',
+                color: writingMode === 'vi_to_en' ? ui.primary : ui.textMuted,
+                border: writingMode === 'vi_to_en' ? `1px solid ${ui.border}` : '1px solid transparent',
+                borderRadius: 6,
+                padding: '5px 8px',
+                fontSize: 11,
+                fontWeight: writingMode === 'vi_to_en' ? 700 : 500,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+              }}
+            >
+              <Languages size={11} />
+              <span>Việt → Anh</span>
+            </button>
+          </div>
+
+          {/* Tone Selector */}
           <div style={{ 
             display: 'grid', 
             gridTemplateColumns: 'repeat(4, 1fr)', 
             gap: 4, 
-            marginBottom: 12,
-            background: 'rgba(255, 255, 255, 0.04)',
-            border: '1px solid rgba(255, 255, 255, 0.06)',
+            marginBottom: 10,
+            background: ui.bgSubtle,
+            border: `1px solid ${ui.border}`,
             padding: 3,
-            borderRadius: 10
+            borderRadius: 9
           }}>
             {TONES.map((t, idx) => {
               const Icon = t.icon;
@@ -686,39 +813,23 @@ export const WritingAssistantOverlay: React.FC = () => {
                   onClick={() => handleToneChange(t.id)}
                   disabled={loading}
                   style={{
-                    background: isSelected 
-                      ? 'linear-gradient(135deg, rgba(99, 102, 241, 0.9) 0%, rgba(79, 70, 229, 0.95) 100%)' 
-                      : 'transparent',
-                    color: isSelected ? '#ffffff' : '#94a3b8',
-                    border: isSelected ? '1px solid rgba(255, 255, 255, 0.2)' : '1px solid transparent',
-                    boxShadow: isSelected ? '0 2px 8px rgba(79, 70, 229, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.2)' : 'none',
-                    borderRadius: 7,
+                    background: isSelected ? ui.primarySolid : 'transparent',
+                    color: isSelected ? '#FFFFFF' : ui.textMuted,
+                    border: 'none',
+                    borderRadius: 6,
                     padding: '6px 4px',
                     fontSize: 10.5,
-                    fontWeight: isSelected ? 700 : 500,
+                    fontWeight: isSelected ? 600 : 500,
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     gap: 3,
-                    transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
-                    position: 'relative',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (!isSelected) {
-                      e.currentTarget.style.color = '#f1f5f9';
-                      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
-                    }
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!isSelected) {
-                      e.currentTarget.style.color = '#94a3b8';
-                      e.currentTarget.style.background = 'transparent';
-                    }
+                    transition: 'all 0.15s ease',
                   }}
                   title={`${t.label}: ${t.tooltip} (Phím [${idx + 1}])`}
                 >
-                  <Icon size={12} color={isSelected ? '#ffffff' : t.accent} />
+                  <Icon size={12} color={isSelected ? '#FFFFFF' : ui.textMuted} />
                   <span style={{ lineHeight: 1 }}>{t.label}</span>
                 </button>
               );
@@ -731,14 +842,12 @@ export const WritingAssistantOverlay: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               gap: 6,
-              background: 'rgba(255, 255, 255, 0.04)',
-              border: '1px solid ' + (customPrompt.trim() ? 'rgba(129, 140, 248, 0.5)' : 'rgba(255, 255, 255, 0.1)'),
+              background: ui.bgSubtle,
+              border: `1px solid ${customPrompt.trim() ? ui.primary : ui.border}`,
               borderRadius: 8,
               padding: '3px 6px 3px 9px',
-              transition: 'all 0.2s ease',
-              boxShadow: customPrompt.trim() ? '0 0 0 2px rgba(99, 102, 241, 0.2)' : 'none',
             }}>
-              <Sparkles size={12} color={customPrompt.trim() ? '#818cf8' : '#94a3b8'} style={{ flexShrink: 0 }} />
+              <Sparkles size={12} color={customPrompt.trim() ? ui.primary : ui.textMuted} style={{ flexShrink: 0 }} />
               <input
                 type="text"
                 value={customPrompt}
@@ -747,7 +856,7 @@ export const WritingAssistantOverlay: React.FC = () => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     e.stopPropagation();
-                    handlePolish(tone, customPrompt);
+                    handlePolish(tone, customPrompt, writingMode);
                   }
                 }}
                 placeholder="Yêu cầu riêng (vd: thêm cảm ơn, deadline, lịch thiệp hơn...)"
@@ -756,7 +865,7 @@ export const WritingAssistantOverlay: React.FC = () => {
                   background: 'transparent',
                   border: 'none',
                   outline: 'none',
-                  color: '#ffffff',
+                  color: ui.text,
                   fontSize: 11,
                   fontFamily: 'inherit',
                   padding: '4px 0',
@@ -767,12 +876,12 @@ export const WritingAssistantOverlay: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setCustomPrompt('');
-                    handlePolish(tone, '');
+                    handlePolish(tone, '', writingMode);
                   }}
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: '#94a3b8',
+                    color: ui.textMuted,
                     cursor: 'pointer',
                     padding: 2,
                     display: 'flex',
@@ -785,25 +894,19 @@ export const WritingAssistantOverlay: React.FC = () => {
               )}
               <button
                 type="button"
-                onClick={() => handlePolish(tone, customPrompt)}
+                onClick={() => handlePolish(tone, customPrompt, writingMode)}
                 disabled={loading}
                 style={{
-                  background: customPrompt.trim()
-                    ? 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)'
-                    : 'rgba(255, 255, 255, 0.08)',
+                  background: customPrompt.trim() ? ui.primarySolid : ui.border,
                   border: 'none',
-                  color: '#ffffff',
+                  color: customPrompt.trim() ? '#FFFFFF' : ui.textMuted,
                   borderRadius: 5,
-                  padding: '3px 7px',
+                  padding: '4px 7px',
                   cursor: loading ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: 3,
-                  fontSize: 10,
-                  fontWeight: 700,
-                  transition: 'all 0.15s ease',
                 }}
-                title="Gửi prompt tùy chỉnh (Enter)"
+                title="Gửi yêu cầu (Enter)"
               >
                 <ArrowRight size={11} />
               </button>
@@ -813,43 +916,43 @@ export const WritingAssistantOverlay: React.FC = () => {
           {/* Body Content */}
           {loading ? (
             <div style={{ 
-              padding: '28px 16px', 
+              padding: '26px 16px', 
               textAlign: 'center', 
-              background: 'rgba(255, 255, 255, 0.02)',
-              border: '1px solid rgba(255, 255, 255, 0.06)',
+              background: ui.bgSubtle,
+              border: `1px solid ${ui.border}`,
               borderRadius: 12,
               marginBottom: 8
             }}>
-              <RefreshCw size={20} color="#818cf8" className="eng-spin-fast" style={{ margin: '0 auto 10px auto', display: 'block' }} />
-              <div style={{ fontSize: 12, fontWeight: 700, color: '#f1f5f9', letterSpacing: '0.2px' }}>
-                Đang nâng cấp câu văn...
+              <RefreshCw size={18} color={ui.primary} className="eng-spin-fast" style={{ margin: '0 auto 8px auto', display: 'block' }} />
+              <div style={{ fontSize: 12, fontWeight: 600, color: ui.text }}>
+                {writingMode === 'vi_to_en' ? 'Đang chuyển sang tiếng Anh...' : 'Đang biên tập câu văn...'}
               </div>
-              <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 4 }}>
-                Phong cách: <span style={{ color: currentToneObj.accent, fontWeight: 600 }}>{currentToneObj.label}</span>
+              <div style={{ fontSize: 11, color: ui.textMuted, marginTop: 3 }}>
+                Phong cách: <span style={{ color: ui.primary, fontWeight: 600 }}>{currentToneObj.label}</span>
               </div>
             </div>
           ) : errorMsg ? (
             <div style={{ 
-              background: 'rgba(239, 68, 68, 0.12)', 
-              border: '1px solid rgba(239, 68, 68, 0.3)', 
+              background: ui.roseBg, 
+              border: `1px solid ${ui.rose}40`, 
               borderRadius: 10, 
               padding: '10px 12px', 
-              color: '#fca5a5',
+              color: ui.rose,
               fontSize: 11.5,
-              marginBottom: 10,
+              marginBottom: 8,
               display: 'flex',
               alignItems: 'flex-start',
               gap: 8
             }}>
               <div style={{ flex: 1 }}>{errorMsg}</div>
               <button
-                onClick={() => handlePolish(tone)}
+                onClick={() => handlePolish(tone, customPrompt, writingMode)}
                 style={{
-                  background: 'rgba(239, 68, 68, 0.2)',
+                  background: ui.rose,
                   border: 'none',
-                  color: '#ffffff',
+                  color: '#FFFFFF',
                   borderRadius: 6,
-                  padding: '4px 8px',
+                  padding: '4px 9px',
                   cursor: 'pointer',
                   fontSize: 11,
                   fontWeight: 600,
@@ -863,217 +966,232 @@ export const WritingAssistantOverlay: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {/* Polished Result Showcase Card */}
               <div style={{ 
-                background: 'rgba(255, 255, 255, 0.04)', 
-                border: '1px solid rgba(255, 255, 255, 0.1)', 
+                background: ui.bgSubtle, 
+                border: `1px solid ${ui.border}`, 
                 borderRadius: 12, 
                 padding: '12px 14px',
-                position: 'relative',
-                boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)'
               }}>
-                {/* Meta Bar inside Card: Mode & Quick Tools */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ 
-                      fontSize: 10, 
-                      fontWeight: 700, 
-                      color: showOriginal ? '#fbbf24' : currentToneObj.accent,
-                      background: showOriginal ? 'rgba(251, 191, 36, 0.12)' : `${currentToneObj.accent}18`,
-                      padding: '2px 7px',
-                      borderRadius: 5,
-                      border: `1px solid ${showOriginal ? 'rgba(251, 191, 36, 0.3)' : currentToneObj.accent + '35'}`,
-                      letterSpacing: '0.2px'
-                    }}>
-                      {showOriginal 
-                        ? '📝 Câu gốc ban đầu' 
-                        : customPrompt.trim() 
-                          ? `✦ ${currentToneObj.label} • Theo prompt riêng` 
-                          : `✦ Chuẩn ${currentToneObj.label}`}
-                    </span>
-                  </div>
+                {/* Meta Bar */}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6 }}>
+                  <span style={{ 
+                    fontSize: 10.5, 
+                    fontWeight: 600, 
+                    color: showOriginal ? ui.amber : ui.primary,
+                    background: showOriginal ? ui.amberBg : ui.primaryBg,
+                    padding: '2px 7px',
+                    borderRadius: 6,
+                  }}>
+                    {showOriginal
+                      ? 'Câu gốc'
+                      : writingMode === 'vi_to_en'
+                        ? `Việt → Anh · ${currentToneObj.label}`
+                        : `Chuẩn ${currentToneObj.label}`}
+                  </span>
 
-                  {/* Micro Tool Actions (Audio, Toggle Original, Re-roll) */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {/* Audio pronunciation button */}
+                    {writingMode === 'polish' && !showOriginal && (
+                      <button
+                        onClick={() => setShowDiff(!showDiff)}
+                        style={{
+                          background: showDiff ? ui.primaryBg : ui.bg,
+                          border: `1px solid ${showDiff ? ui.primary + '50' : ui.border}`,
+                          color: showDiff ? ui.primary : ui.textMuted,
+                          borderRadius: 6,
+                          padding: '3px 6px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          fontSize: 10,
+                          fontWeight: 600,
+                        }}
+                        title="Bật/tắt so sánh từng từ"
+                      >
+                        <GitCompare size={11} />
+                        <span>{showDiff ? 'Diff' : 'Sạch'}</span>
+                      </button>
+                    )}
+
                     <button
                       onClick={() => handleSpeak(showOriginal ? result.originalText : result.improvedText)}
                       style={{
-                        background: isPlayingAudio ? 'rgba(99, 102, 241, 0.3)' : 'rgba(255, 255, 255, 0.06)',
-                        border: '1px solid ' + (isPlayingAudio ? 'rgba(99, 102, 241, 0.5)' : 'rgba(255, 255, 255, 0.1)'),
-                        color: isPlayingAudio ? '#a5b4fc' : '#cbd5e1',
+                        background: isPlayingAudio ? ui.primaryBg : ui.bg,
+                        border: `1px solid ${isPlayingAudio ? ui.primary : ui.border}`,
+                        color: isPlayingAudio ? ui.primary : ui.textMuted,
                         borderRadius: 6,
-                        padding: '4px 6px',
+                        padding: '3px 6px',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 4,
+                        gap: 3,
                         fontSize: 10,
                         fontWeight: 600,
-                        transition: 'all 0.15s ease',
                       }}
-                      title="Nghe phát âm chuẩn bản ngữ (Phím P)"
+                      title="Nghe phát âm (Phím P)"
                     >
-                      {isPlayingAudio ? (
-                        <>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-                            <div style={{ width: 2, height: 8, background: '#a5b4fc', animation: 'engSoundPulse 0.4s infinite alternate' }} />
-                            <div style={{ width: 2, height: 12, background: '#a5b4fc', animation: 'engSoundPulse 0.6s infinite alternate' }} />
-                            <div style={{ width: 2, height: 6, background: '#a5b4fc', animation: 'engSoundPulse 0.5s infinite alternate' }} />
-                          </div>
-                          <span>Dừng</span>
-                        </>
-                      ) : (
-                        <>
-                          <Volume2 size={11} />
-                          <span>Nghe</span>
-                        </>
-                      )}
+                      <Volume2 size={11} />
+                      <span>{isPlayingAudio ? 'Dừng' : 'Nghe'}</span>
                     </button>
 
-                    {/* View original toggle button */}
                     <button
                       onClick={() => setShowOriginal(!showOriginal)}
                       style={{
-                        background: showOriginal ? 'rgba(251, 191, 36, 0.15)' : 'rgba(255, 255, 255, 0.06)',
-                        border: '1px solid ' + (showOriginal ? 'rgba(251, 191, 36, 0.35)' : 'rgba(255, 255, 255, 0.1)'),
-                        color: showOriginal ? '#fde047' : '#cbd5e1',
+                        background: showOriginal ? ui.amberBg : ui.bg,
+                        border: `1px solid ${showOriginal ? ui.amber : ui.border}`,
+                        color: showOriginal ? ui.amber : ui.textMuted,
                         borderRadius: 6,
-                        padding: '4px 6px',
+                        padding: '3px 6px',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: 3.5,
+                        gap: 3,
                         fontSize: 10,
                         fontWeight: 600,
-                        transition: 'all 0.15s ease',
                       }}
-                      title={showOriginal ? 'Xem câu đã sửa' : 'So sánh với câu gốc'}
+                      title={showOriginal ? 'Xem bản sửa' : 'Xem câu gốc'}
                     >
                       {showOriginal ? <EyeOff size={11} /> : <Eye size={11} />}
-                      <span>{showOriginal ? 'Bản sửa' : 'Câu gốc'}</span>
                     </button>
 
-                    {/* Re-roll button */}
                     <button
-                      onClick={() => handlePolish(tone, customPrompt)}
+                      onClick={() => handlePolish(tone, customPrompt, writingMode)}
                       style={{
-                        background: 'rgba(255, 255, 255, 0.06)',
-                        border: '1px solid rgba(255, 255, 255, 0.1)',
-                        color: '#cbd5e1',
+                        background: ui.bg,
+                        border: `1px solid ${ui.border}`,
+                        color: ui.textMuted,
                         borderRadius: 6,
-                        padding: '4px 5px',
+                        padding: '3px 5px',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        transition: 'all 0.15s ease',
                       }}
-                      title="Làm mới câu văn"
+                      title="Tạo phương án khác"
                     >
                       <RefreshCw size={11} />
                     </button>
                   </div>
                 </div>
 
-                {/* The Sentence Text */}
+                {/* The Sentence Text (Editorial Serif + Optional Inline Word Diff) */}
                 <div style={{ 
-                  fontSize: 13.5, 
-                  color: showOriginal ? '#cbd5e1' : '#ffffff', 
-                  fontWeight: 600, 
-                  lineHeight: 1.5,
-                  letterSpacing: '0.1px',
+                  fontFamily: "'Lora', Georgia, 'Times New Roman', serif",
+                  fontSize: 14.5, 
+                  color: ui.text, 
+                  fontWeight: 500, 
+                  lineHeight: 1.6,
                   userSelect: 'text',
                   fontStyle: showOriginal ? 'italic' : 'normal'
                 }}>
-                  {showOriginal ? result.originalText : result.improvedText}
+                  {showOriginal ? (
+                    result.originalText
+                  ) : showDiff && writingMode === 'polish' ? (
+                    computeWordDiff(result.originalText, result.improvedText).map((tok, i) => {
+                      if (tok.type === 'delete') {
+                        return (
+                          <span
+                            key={i}
+                            style={{
+                              background: ui.roseBg,
+                              color: ui.rose,
+                              textDecoration: 'line-through',
+                              padding: '1px 3px',
+                              borderRadius: 4,
+                              marginRight: 2,
+                            }}
+                          >
+                            {tok.text}
+                          </span>
+                        );
+                      }
+                      if (tok.type === 'insert') {
+                        return (
+                          <span
+                            key={i}
+                            style={{
+                              background: ui.emeraldBg,
+                              color: ui.emerald,
+                              fontWeight: 600,
+                              padding: '1px 3px',
+                              borderRadius: 4,
+                            }}
+                          >
+                            {tok.text}
+                          </span>
+                        );
+                      }
+                      return <span key={i}>{tok.text}</span>;
+                    })
+                  ) : (
+                    result.improvedText
+                  )}
                 </div>
 
-                {/* Compact Action Toolbar directly inside the edited text card */}
+                {/* Action Toolbar */}
                 <div style={{ 
                   display: 'flex', 
                   alignItems: 'center', 
-                  justifyContent: 'flex-end', 
+                  justifyContent: 'space-between', 
                   gap: 6,
                   marginTop: 10,
                   paddingTop: 8,
-                  borderTop: '1px solid rgba(255, 255, 255, 0.07)'
+                  borderTop: `1px solid ${ui.border}`
                 }}>
-                  {/* Copy Button (Icon only) */}
-                  <button
-                    onClick={handleCopy}
-                    style={{
-                      background: copied ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.06)',
-                      color: copied ? '#34d399' : '#cbd5e1',
-                      border: '1px solid ' + (copied ? 'rgba(16, 185, 129, 0.4)' : 'rgba(255, 255, 255, 0.12)'),
-                      borderRadius: 6,
-                      padding: '5px 8px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      transition: 'all 0.18s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.background = copied ? 'rgba(16, 185, 129, 0.25)' : 'rgba(255, 255, 255, 0.12)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.background = copied ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.06)';
-                    }}
-                    title={copied ? 'Đã sao chép vào clipboard!' : 'Sao chép nội dung (⌘C / Ctrl+C)'}
-                  >
-                    {copied ? <Check size={13} color="#34d399" strokeWidth={2.5} /> : <Copy size={13} />}
-                  </button>
+                  <div style={{ fontSize: 10, color: ui.textMuted }}>
+                    {loggedMistakeCount > 0 && (
+                      <span style={{ color: ui.emerald, fontWeight: 600 }}>
+                        Đã lưu {loggedMistakeCount} lỗi vào Sổ lỗi sai
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      onClick={handleCopy}
+                      style={{
+                        background: copied ? ui.emeraldBg : ui.bg,
+                        color: copied ? ui.emerald : ui.textMuted,
+                        border: `1px solid ${copied ? ui.emerald : ui.border}`,
+                        borderRadius: 7,
+                        padding: '5px 9px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                      title="Sao chép (⌘C / Ctrl+C)"
+                    >
+                      {copied ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copied ? 'Đã chép' : 'Chép'}</span>
+                    </button>
 
-                  {/* Apply Button (Icon only with enter hint) */}
-                  <button
-                    onClick={handleReplaceText}
-                    style={{
-                      background: replaced 
-                        ? 'linear-gradient(135deg, #10b981 0%, #059669 100%)' 
-                        : 'linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)',
-                      color: '#ffffff',
-                      border: '1px solid rgba(255, 255, 255, 0.25)',
-                      borderRadius: 6,
-                      padding: '5px 9px',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 4,
-                      boxShadow: replaced 
-                        ? '0 2px 8px rgba(16, 185, 129, 0.4)' 
-                        : '0 2px 10px rgba(99, 102, 241, 0.35)',
-                      transition: 'all 0.18s cubic-bezier(0.16, 1, 0.3, 1)',
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.transform = 'translateY(-1px)';
-                      e.currentTarget.style.filter = 'brightness(1.08)';
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.transform = 'translateY(0)';
-                      e.currentTarget.style.filter = 'brightness(1)';
-                    }}
-                    title={replaced ? 'Đã áp dụng vào ô nhập!' : 'Áp dụng vào ô nhập (Phím Enter)'}
-                  >
-                    <Check size={13} strokeWidth={2.5} />
-                    <span style={{ 
-                      background: 'rgba(255, 255, 255, 0.2)', 
-                      padding: '0 3.5px', 
-                      borderRadius: 3, 
-                      fontSize: 9, 
-                      fontWeight: 800,
-                    }}>
-                      ↵
-                    </span>
-                  </button>
+                    <button
+                      onClick={handleReplaceText}
+                      style={{
+                        background: replaced ? ui.emerald : ui.primarySolid,
+                        color: '#FFFFFF',
+                        border: 'none',
+                        borderRadius: 7,
+                        padding: '5px 11px',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        fontSize: 11,
+                        fontWeight: 600,
+                      }}
+                      title="Thay thế vào ô nhập (Enter)"
+                    >
+                      <Check size={12} strokeWidth={2.5} />
+                      <span>{replaced ? 'Đã thay' : 'Thay thế ↵'}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {/* Collapsible Details: Diffs & Explanations */}
+              {/* Collapsible Details */}
               {((result.corrections && result.corrections.length > 0) || result.explanation) && (
-                <div style={{ 
-                  marginTop: 4, 
-                  borderTop: '1px solid rgba(255, 255, 255, 0.08)', 
-                  paddingTop: 8 
-                }}>
+                <div style={{ borderTop: `1px solid ${ui.border}`, paddingTop: 8 }}>
                   <div
                     onClick={() => setShowDetails(!showDetails)}
                     style={{
@@ -1082,33 +1200,25 @@ export const WritingAssistantOverlay: React.FC = () => {
                       justifyContent: 'space-between',
                       cursor: 'pointer',
                       fontSize: 11,
-                      color: showDetails ? '#f8fafc' : '#94a3b8',
-                      padding: '5px 6px',
+                      color: ui.textMuted,
+                      padding: '4px 6px',
                       borderRadius: 6,
-                      background: showDetails ? 'rgba(255, 255, 255, 0.04)' : 'transparent',
                       userSelect: 'none',
-                      transition: 'all 0.15s ease',
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!showDetails) e.currentTarget.style.color = '#cbd5e1';
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!showDetails) e.currentTarget.style.color = '#94a3b8';
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <span style={{ 
-                        background: 'rgba(99, 102, 241, 0.2)', 
-                        color: '#c7d2fe', 
+                        background: ui.primaryBg, 
+                        color: ui.primary, 
                         padding: '1px 6px', 
-                        borderRadius: 10, 
-                        fontSize: 9.5, 
-                        fontWeight: 800 
+                        borderRadius: 999, 
+                        fontSize: 10, 
+                        fontWeight: 700 
                       }}>
                         {result.corrections?.length || 1}
                       </span>
-                      <span style={{ fontWeight: 600 }}>
-                        {result.corrections?.length ? `Xem ${result.corrections.length} điểm tối ưu & giải thích` : 'Xem giải thích chi tiết'}
+                      <span style={{ fontWeight: 600, color: ui.text }}>
+                        {result.corrections?.length ? `Xem ${result.corrections.length} điểm sửa & giải thích` : 'Xem giải thích'}
                       </span>
                     </div>
                     {showDetails ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -1122,41 +1232,40 @@ export const WritingAssistantOverlay: React.FC = () => {
                       marginTop: 8, 
                       maxHeight: 180, 
                       overflowY: 'auto',
-                      paddingRight: 2 
                     }}>
                       {result.corrections?.map((corr, idx) => (
                         <div 
                           key={idx} 
                           style={{ 
-                            background: 'rgba(255, 255, 255, 0.03)', 
-                            border: '1px solid rgba(255, 255, 255, 0.06)',
+                            background: ui.bgSubtle, 
+                            border: `1px solid ${ui.border}`,
                             padding: '8px 10px', 
                             borderRadius: 8, 
                             fontSize: 11 
                           }}
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
                             <span style={{ 
-                              color: '#f87171', 
+                              color: ui.rose, 
                               textDecoration: 'line-through',
-                              background: 'rgba(239, 68, 68, 0.1)',
+                              background: ui.roseBg,
                               padding: '1px 5px',
                               borderRadius: 4
                             }}>
                               {corr.original}
                             </span>
-                            <ArrowRight size={10} color="#94a3b8" />
+                            <ArrowRight size={10} color={ui.textMuted} />
                             <span style={{ 
-                              color: '#34d399', 
-                              fontWeight: 700,
-                              background: 'rgba(16, 185, 129, 0.12)',
+                              color: ui.emerald, 
+                              fontWeight: 600,
+                              background: ui.emeraldBg,
                               padding: '1px 5px',
                               borderRadius: 4
                             }}>
                               {corr.replacement}
                             </span>
                           </div>
-                          <div style={{ color: '#94a3b8', fontSize: 10.5, lineHeight: 1.4 }}>
+                          <div style={{ color: ui.textMuted, fontSize: 10.5, lineHeight: 1.4 }}>
                             {corr.reason}
                           </div>
                         </div>
@@ -1165,17 +1274,17 @@ export const WritingAssistantOverlay: React.FC = () => {
                       {result.explanation && (
                         <div style={{ 
                           fontSize: 11, 
-                          color: '#e2e8f0', 
-                          background: 'rgba(99, 102, 241, 0.08)',
+                          color: ui.text, 
+                          background: ui.primaryBg,
                           padding: '8px 10px', 
                           borderRadius: 8, 
-                          borderLeft: '3px solid #818cf8',
+                          borderLeft: `3px solid ${ui.primary}`,
                           lineHeight: 1.45,
                           display: 'flex',
                           alignItems: 'flex-start',
                           gap: 6
                         }}>
-                          <Lightbulb size={13} color="#fbbf24" style={{ flexShrink: 0, marginTop: 2 }} />
+                          <Lightbulb size={13} color={ui.amber} style={{ flexShrink: 0, marginTop: 2 }} />
                           <div>{result.explanation}</div>
                         </div>
                       )}
@@ -1184,19 +1293,17 @@ export const WritingAssistantOverlay: React.FC = () => {
                 </div>
               )}
 
-              {/* Pro Keyboard Tip Footer */}
               <div style={{ 
-                marginTop: 2, 
-                padding: '4px 2px', 
-                fontSize: 9.5, 
-                color: '#64748b', 
+                padding: '2px', 
+                fontSize: 10, 
+                color: ui.textMuted, 
                 display: 'flex', 
                 justifyContent: 'space-between',
                 alignItems: 'center'
               }}>
-                <span>💡 Phím [1-4]: Đổi tone</span>
-                <span>[Enter]: Áp dụng</span>
-                <span>[P]: Nghe đọc</span>
+                <span>Phím [1-4]: Đổi tone</span>
+                <span>[Enter]: Thay thế</span>
+                <span>[P]: Nghe</span>
               </div>
             </div>
           ) : null}

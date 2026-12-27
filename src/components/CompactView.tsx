@@ -6,10 +6,11 @@ import {
   Volume2, Check, Trash2, Globe, Moon, Sun, 
   Sparkles, XCircle, ChevronRight, Plus, MessageSquare, ExternalLink,
   CheckSquare, Square, CheckCircle2, Calendar, Image as LucideImage,
-  ChevronUp, ChevronDown, Copy, FileInput, MessageSquareQuote, Quote
+  ChevronUp, ChevronDown, Copy, FileInput, MessageSquareQuote, Quote,
+  Languages, FileText, PenTool, BookmarkPlus
 } from 'lucide-react';
 import { marked } from 'marked';
-import { fetchBasicMeaning, translateSentence, translateSentenceWithAI, summarizeSentence, explainWord, sendChatMessage, extractGrammarNote, type ChatHistoryItem } from '../lib/translator';
+import { fetchBasicMeaning, translateSentence, translateSentenceWithAI, summarizeSentence, explainWord, sendChatMessage, extractGrammarNote, summarizePageAndExtractTerms, type ChatHistoryItem, type PageSummaryResult } from '../lib/translator';
 import { Input, Button, Dropdown, Tag, Progress, message, ConfigProvider, Modal, theme as antdTheme, Select, Switch } from 'antd';
 import { saveSettings, useSettings, isAIConfigured, getAIProviderLabel } from '../lib/settings';
 import { translate } from '../lib/localization';
@@ -267,14 +268,125 @@ export const CompactView: React.FC = () => {
   const isAiConfigured = isAIConfigured(settings);
 
   const colors = {
-    bgBase: isDark ? '#0b0f19' : '#f8fafc',
-    bgContainer: isDark ? '#111827' : '#ffffff',
-    bgLight: isDark ? '#1f2937' : '#f0f9ff',
-    textMain: isDark ? '#f8fafc' : '#0f172a',
-    textMuted: isDark ? '#94a3b8' : '#64748b',
-    border: isDark ? '#2d3748' : '#e0f2fe',
-    borderLight: isDark ? '#1f2937' : '#f0f9ff',
-    primary: '#0284c7',
+    bgBase: isDark ? '#07102E' : '#F5F7FC',
+    bgContainer: isDark ? '#0B1742' : '#FFFFFF',
+    bgLight: isDark ? '#11225A' : '#EAF1FF',
+    textMain: isDark ? '#EEF3FF' : '#0A1430',
+    textMuted: isDark ? '#D8E2FF' : '#485081',
+    border: isDark ? 'rgba(216, 226, 255, 0.12)' : '#D9DEEC',
+    borderLight: isDark ? 'rgba(216, 226, 255, 0.06)' : '#E8ECF6',
+    primary: isDark ? '#21C7F5' : '#1E5BD6',
+  };
+
+  // Reading Tools state (Inline Bilingual + Page Summary & Key Terms)
+  const [bilingualActive, setBilingualActive] = useState(false);
+  const [pageSummaryOpen, setPageSummaryOpen] = useState(false);
+  const [pageSummaryLoading, setPageSummaryLoading] = useState(false);
+  const [pageSummaryData, setPageSummaryData] = useState<{ title: string; url: string; result: PageSummaryResult } | null>(null);
+  const [savedPageTerms, setSavedPageTerms] = useState<Set<string>>(new Set());
+
+  const handleToggleBilingualPage = async () => {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
+      message.info(currentLang === 'vi' ? 'Chỉ khả dụng trong Chrome Extension.' : 'Only available in Chrome Extension.');
+      return;
+    }
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) return;
+      const res = await chrome.tabs.sendMessage(tab.id, { action: 'TOGGLE_BILINGUAL_READING' });
+      const next = !!res?.active;
+      setBilingualActive(next);
+      message.success(
+        next
+          ? (currentLang === 'vi' ? 'Đã bật dịch song ngữ trên trang (Alt+B để tắt).' : 'Inline bilingual reading enabled (Alt+B to toggle).')
+          : (currentLang === 'vi' ? 'Đã tắt dịch song ngữ trên trang.' : 'Inline bilingual reading disabled.')
+      );
+    } catch {
+      message.warning(currentLang === 'vi' ? 'Hãy F5 trang web trước khi bật dịch song ngữ.' : 'Refresh the webpage first to enable bilingual reading.');
+    }
+  };
+
+  const handleSummarizeActivePage = async () => {
+    setPageSummaryOpen(true);
+    setPageSummaryLoading(true);
+    setPageSummaryData(null);
+    setSavedPageTerms(new Set());
+    try {
+      if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
+        throw new Error(currentLang === 'vi' ? 'Chỉ khả dụng trên tab trình duyệt Chrome.' : 'Only available on a Chrome tab.');
+      }
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error(currentLang === 'vi' ? 'Không tìm thấy tab đang mở.' : 'No active tab found.');
+      const extracted = await chrome.tabs.sendMessage(tab.id, { action: 'EXTRACT_PAGE_CONTENT' }) as {
+        ok?: boolean; title?: string; url?: string; content?: string;
+      };
+      if (!extracted?.ok || !extracted.content) {
+        throw new Error(currentLang === 'vi' ? 'Không trích xuất được nội dung trang. Hãy F5 trang rồi thử lại.' : 'Could not extract page content. Refresh the page and retry.');
+      }
+      const result = await summarizePageAndExtractTerms(extracted.title || tab.title || '', extracted.content);
+      setPageSummaryData({
+        title: extracted.title || tab.title || 'Trang hiện tại',
+        url: extracted.url || tab.url || '',
+        result,
+      });
+    } catch (err: any) {
+      message.error(err?.message || (currentLang === 'vi' ? 'Không thể tóm tắt trang.' : 'Failed to summarize page.'));
+      setPageSummaryOpen(false);
+    } finally {
+      setPageSummaryLoading(false);
+    }
+  };
+
+  const handleSaveExtractedTerm = async (term: PageSummaryResult['keyTerms'][number]) => {
+    try {
+      await addWord({
+        word: term.word,
+        phonetic: term.phonetic || '',
+        partOfSpeech: term.partOfSpeech || undefined,
+        meaning: term.meaning,
+        example: term.contextSentence || '',
+        contextSentence: term.contextSentence || '',
+        sourceUrl: pageSummaryData?.url || '',
+        sourceTitle: pageSummaryData?.title || '',
+        tags: ['page-extract'],
+      });
+      setSavedPageTerms(prev => new Set(prev).add(term.word));
+      message.success(currentLang === 'vi' ? `Đã lưu "${term.word}"` : `Saved "${term.word}"`);
+    } catch (err: any) {
+      if (err?.name === 'DuplicateWordError') {
+        setSavedPageTerms(prev => new Set(prev).add(term.word));
+        message.info(currentLang === 'vi' ? `"${term.word}" đã có trong sổ từ.` : `"${term.word}" is already saved.`);
+      } else {
+        message.error(err?.message || 'Lỗi lưu từ');
+      }
+    }
+  };
+
+  const handleSaveAllExtractedTerms = async () => {
+    if (!pageSummaryData?.result.keyTerms.length) return;
+    let added = 0;
+    const nextSaved = new Set(savedPageTerms);
+    for (const term of pageSummaryData.result.keyTerms) {
+      if (nextSaved.has(term.word)) continue;
+      try {
+        await addWord({
+          word: term.word,
+          phonetic: term.phonetic || '',
+          meaning: term.meaning,
+          example: term.contextSentence || '',
+          contextSentence: term.contextSentence || '',
+          sourceUrl: pageSummaryData.url,
+          sourceTitle: pageSummaryData.title,
+          tags: ['page-extract'],
+        });
+        added++;
+        nextSaved.add(term.word);
+      } catch {
+        nextSaved.add(term.word);
+      }
+    }
+    setSavedPageTerms(nextSaved);
+    message.success(currentLang === 'vi' ? `Đã lưu ${added} từ mới vào sổ từ vựng.` : `Saved ${added} new words.`);
   };
 
   // Load IndexedDB words
@@ -2536,9 +2648,9 @@ export const CompactView: React.FC = () => {
                     height: 36, 
                     width: 36, 
                     minWidth: 36,
-                    borderRadius: 10, 
-                    background: '#0284c7', 
-                    borderColor: '#0284c7',
+                    borderRadius: 9, 
+                    background: '#1E5BD6', 
+                    borderColor: '#1E5BD6',
                     display: 'flex', 
                     alignItems: 'center', 
                     justifyContent: 'center',
@@ -2585,7 +2697,7 @@ export const CompactView: React.FC = () => {
     background: colors.bgBase,
     display: 'flex',
     flexDirection: 'column',
-    fontFamily: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Be Vietnam Pro", sans-serif',
+    fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
     color: colors.textMain,
     boxSizing: 'border-box',
     overflow: 'hidden',
@@ -2597,8 +2709,8 @@ export const CompactView: React.FC = () => {
       theme={{
         algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
         token: {
-          colorPrimary: '#8b5cf6',
-          fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Be Vietnam Pro', sans-serif",
+          colorPrimary: isDark ? '#21C7F5' : '#1E5BD6',
+          fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
           borderRadius: 8,
           colorBgContainer: colors.bgContainer,
           colorText: colors.textMain,
@@ -2609,10 +2721,10 @@ export const CompactView: React.FC = () => {
           Input: {
             colorBgContainer: colors.bgContainer,
             colorBorder: colors.border,
-            colorTextPlaceholder: '#64748b',
+            colorTextPlaceholder: colors.textMuted,
           },
           Button: {
-            controlHeight: 38,
+            controlHeight: 36,
             borderRadius: 8,
           }
         }
@@ -2621,13 +2733,13 @@ export const CompactView: React.FC = () => {
       <div className="compact-view-container" style={containerStyle}>
         <GeometricBackground isDark={isDark} variant="compact" />
 
-        {/* Collapsible Header Group: Compact Header + Tabs navigation */}
+        {/* Collapsible Header Group: Compact Header + Reading Tools + Tabs */}
         <div 
           style={{
-            maxHeight: (activeTab === 'aichat' && isHeaderHidden) ? '0px' : '110px',
+            maxHeight: (activeTab === 'aichat' && isHeaderHidden) ? '0px' : '150px',
             opacity: (activeTab === 'aichat' && isHeaderHidden) ? 0 : 1,
             overflow: 'hidden',
-            transition: 'max-height 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s ease',
+            transition: 'max-height 0.25s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease',
             flexShrink: 0,
             zIndex: 20
           }}
@@ -2639,21 +2751,20 @@ export const CompactView: React.FC = () => {
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          padding: '10px 14px',
-          borderBottom: '1px solid ' + colors.borderLight,
+          padding: '9px 12px',
+          borderBottom: '1px solid ' + colors.border,
           background: colors.bgContainer,
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <div style={{
-              width: 26,
-              height: 26,
-              borderRadius: 8,
+              width: 24,
+              height: 24,
+              borderRadius: 7,
               overflow: 'hidden',
-              boxShadow: '0 2px 6px rgba(79, 70, 229, 0.25)',
+              border: '1px solid ' + colors.border,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              background: '#4f46e5'
             }}>
               <img 
                 src="/logo.png" 
@@ -2665,12 +2776,12 @@ export const CompactView: React.FC = () => {
                 }} 
               />
             </div>
-            <span style={{ fontWeight: 800, fontSize: '13px', color: colors.textMain, letterSpacing: '-0.2px' }}>
+            <span style={{ fontWeight: 700, fontSize: '13px', color: colors.textMain, letterSpacing: '-0.02em' }}>
               English Space
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
+          <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexShrink: 0 }}>
             <PomodoroTimerWidget compact={true} />
             
             <Button
@@ -2679,12 +2790,12 @@ export const CompactView: React.FC = () => {
               onClick={() => saveSettings({ language: currentLang === 'vi' ? 'en' : 'vi' })}
               style={{
                 fontSize: '10px',
-                fontWeight: 800,
+                fontWeight: 700,
                 margin: 0,
-                borderRadius: 7,
-                background: isDark ? 'rgba(139, 92, 246, 0.15)' : 'rgba(139, 92, 246, 0.08)',
-                color: isDark ? '#c4b5fd' : '#7c3aed',
-                border: isDark ? '1px solid rgba(139, 92, 246, 0.3)' : '1px solid rgba(139, 92, 246, 0.18)',
+                borderRadius: 6,
+                background: colors.bgLight,
+                color: colors.textMain,
+                border: '1px solid ' + colors.border,
                 height: 24,
                 padding: '0 7px'
               }}
@@ -2697,12 +2808,12 @@ export const CompactView: React.FC = () => {
               type="text" 
               size="small" 
               onClick={toggleTheme}
-              icon={isDark ? <Sun size={13} color="#fbbf24" /> : <Moon size={13} color="#6366f1" />}
+              icon={isDark ? <Sun size={13} color="#FBBF24" /> : <Moon size={13} color={colors.textMuted} />}
               style={{ 
                 width: 24, 
                 height: 24, 
                 padding: 0, 
-                borderRadius: 7, 
+                borderRadius: 6, 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center', 
@@ -2716,30 +2827,112 @@ export const CompactView: React.FC = () => {
               type="text" 
               size="small" 
               onClick={() => openFullPageTab('')}
-              icon={<ExternalLink size={12} color="#4f46e5" />}
+              icon={<ExternalLink size={12} color={colors.primary} />}
               style={{ 
                 width: 24, 
                 height: 24, 
                 padding: 0, 
-                borderRadius: 7, 
+                borderRadius: 6, 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center', 
-                background: isDark ? 'rgba(79, 70, 229, 0.15)' : 'rgba(79, 70, 229, 0.08)', 
-                border: isDark ? '1px solid rgba(79, 70, 229, 0.3)' : '1px solid rgba(79, 70, 229, 0.2)' 
+                background: isDark ? 'rgba(33, 199, 245, 0.14)' : '#EAF1FF', 
+                border: '1px solid ' + (isDark ? 'rgba(33, 199, 245, 0.25)' : '#C7D8FA')
               }}
               title={currentLang === 'vi' ? 'Mở Bảng điều khiển' : 'Open Dashboard'}
             />
           </div>
         </div>
 
+        {/* Quick Reading & Writing Tools Strip */}
+        <div style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          padding: '6px 10px',
+          background: colors.bgBase,
+          borderBottom: '1px solid ' + colors.border,
+        }}>
+          <button
+            type="button"
+            onClick={handleToggleBilingualPage}
+            style={{
+              flex: 1,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              padding: '4px 7px',
+              borderRadius: 7,
+              border: '1px solid ' + (bilingualActive ? colors.primary : colors.border),
+              background: bilingualActive ? (isDark ? 'rgba(33, 199, 245, 0.16)' : '#EAF1FF') : colors.bgContainer,
+              color: bilingualActive ? colors.primary : colors.textMain,
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+            title="Bật/tắt dịch song ngữ từng đoạn trên trang web (Alt+B)"
+          >
+            <Languages size={12} color={colors.primary} />
+            <span>{currentLang === 'vi' ? 'Song ngữ' : 'Bilingual'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSummarizeActivePage}
+            style={{
+              flex: 1.2,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              padding: '4px 7px',
+              borderRadius: 7,
+              border: '1px solid ' + colors.border,
+              background: colors.bgContainer,
+              color: colors.textMain,
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+            title="Tóm tắt ý chính & rút từ vựng quan trọng từ trang đang đọc"
+          >
+            <FileText size={12} color={colors.primary} />
+            <span>{currentLang === 'vi' ? 'Tóm tắt trang' : 'Summarize'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openFullPageTab('writing-studio')}
+            style={{
+              flex: 1,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              padding: '4px 7px',
+              borderRadius: 7,
+              border: '1px solid ' + colors.border,
+              background: colors.bgContainer,
+              color: colors.textMain,
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+            title="Mở Sentence Studio luyện viết câu"
+          >
+            <PenTool size={12} color={colors.primary} />
+            <span>{currentLang === 'vi' ? 'Luyện câu' : 'Write'}</span>
+          </button>
+        </div>
+
         {/* Tabs navigation pill container */}
         <div style={{
           display: 'flex',
-          borderBottom: '1px solid ' + colors.borderLight,
+          borderBottom: '1px solid ' + colors.border,
           background: colors.bgContainer,
-          padding: '6px 8px',
-          gap: 4,
+          padding: '5px 8px',
+          gap: 3,
           zIndex: 10
         }}>
           {[
@@ -2764,20 +2957,20 @@ export const CompactView: React.FC = () => {
                 style={{
                   flex: 1,
                   background: isActive 
-                    ? (isDark ? 'rgba(56, 189, 248, 0.18)' : 'rgba(14, 165, 233, 0.1)')
+                    ? (isDark ? 'rgba(33, 199, 245, 0.14)' : '#EAF1FF')
                     : 'transparent',
                   border: 'none',
-                  borderRadius: 8,
-                  color: isActive ? (isDark ? '#38bdf8' : '#0284c7') : colors.textMuted,
-                  padding: '6px 2px',
+                  borderRadius: 7,
+                  color: isActive ? colors.primary : colors.textMuted,
+                  padding: '5px 2px',
                   fontSize: '11px',
-                  fontWeight: isActive ? 700 : 500,
+                  fontWeight: isActive ? 600 : 500,
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 3,
-                  transition: 'all 0.18s ease',
+                  gap: 2,
+                  transition: 'all 0.15s ease',
                   position: 'relative'
                 }}
               >
@@ -2786,12 +2979,12 @@ export const CompactView: React.FC = () => {
                   {t.badge !== undefined && (
                     <span style={{
                       position: 'absolute',
-                      top: -6,
-                      right: -10,
-                      background: overdueTodosCount > 0 ? '#ef4444' : '#0284c7',
-                      color: '#ffffff',
+                      top: -5,
+                      right: -9,
+                      background: overdueTodosCount > 0 ? '#DC2626' : colors.primary,
+                      color: isDark && overdueTodosCount === 0 ? '#0B0E14' : '#FFFFFF',
                       fontSize: '9px',
-                      fontWeight: 800,
+                      fontWeight: 700,
                       borderRadius: 10,
                       padding: '0 4px',
                       lineHeight: '13px'
@@ -2806,6 +2999,102 @@ export const CompactView: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* Page Summary & Key Terms Modal */}
+      <Modal
+        open={pageSummaryOpen}
+        onCancel={() => setPageSummaryOpen(false)}
+        footer={null}
+        width={420}
+        title={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 14, fontWeight: 700 }}>
+            <FileText size={15} color={colors.primary} />
+            <span>{currentLang === 'vi' ? 'Tóm tắt & Rút từ khóa trang web' : 'Page Summary & Key Terms'}</span>
+          </div>
+        }
+      >
+        {pageSummaryLoading ? (
+          <div style={{ padding: '28px 0', textAlign: 'center', color: colors.textMuted, fontSize: 13 }}>
+            {currentLang === 'vi' ? 'Đang đọc và phân tích nội dung trang...' : 'Reading and analyzing page content...'}
+          </div>
+        ) : pageSummaryData ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: '68vh', overflowY: 'auto' }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: colors.textMuted }}>
+              {pageSummaryData.title}
+            </div>
+
+            {pageSummaryData.result.summary.length > 0 && (
+              <div style={{ padding: 12, borderRadius: 10, background: colors.bgBase, border: '1px solid ' + colors.border }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 6, color: colors.textMain }}>
+                  {currentLang === 'vi' ? 'Ý chính của bài viết' : 'Key Takeaways'}
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, lineHeight: 1.5, color: colors.textMain }}>
+                  {pageSummaryData.result.summary.map((point, idx) => (
+                    <li key={idx}>{point}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {pageSummaryData.result.keyTerms.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: colors.textMain }}>
+                    {currentLang === 'vi' ? `Từ khóa đáng học (${pageSummaryData.result.keyTerms.length})` : `Key Terms (${pageSummaryData.result.keyTerms.length})`}
+                  </span>
+                  <Button size="small" type="primary" icon={<BookmarkPlus size={12} />} onClick={handleSaveAllExtractedTerms}>
+                    {currentLang === 'vi' ? 'Lưu tất cả' : 'Save all'}
+                  </Button>
+                </div>
+
+                {pageSummaryData.result.keyTerms.map((term, idx) => {
+                  const isSavedTerm = savedPageTerms.has(term.word);
+                  return (
+                    <div
+                      key={idx}
+                      style={{
+                        padding: '9px 11px',
+                        borderRadius: 10,
+                        border: '1px solid ' + colors.border,
+                        background: colors.bgContainer,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                          <span className="studio-serif" style={{ fontSize: 14, fontWeight: 700, color: colors.primary }}>
+                            {term.word}
+                          </span>
+                          {term.phonetic && <span style={{ fontSize: 11, color: colors.textMuted }}>{term.phonetic}</span>}
+                          {term.partOfSpeech && <Tag style={{ margin: 0, fontSize: 10 }}>{term.partOfSpeech}</Tag>}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: colors.textMain, marginTop: 2 }}>{term.meaning}</div>
+                        {term.contextSentence && (
+                          <div className="studio-serif" style={{ fontSize: 11.5, color: colors.textMuted, fontStyle: 'italic', marginTop: 3 }}>
+                            “{term.contextSentence}”
+                          </div>
+                        )}
+                      </div>
+                      <Button
+                        size="small"
+                        type={isSavedTerm ? 'default' : 'primary'}
+                        disabled={isSavedTerm}
+                        icon={isSavedTerm ? <Check size={12} /> : <Plus size={12} />}
+                        onClick={() => handleSaveExtractedTerm(term)}
+                      >
+                        {isSavedTerm ? (currentLang === 'vi' ? 'Đã lưu' : 'Saved') : (currentLang === 'vi' ? 'Lưu' : 'Save')}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : null}
+      </Modal>
 
       {/* Tab Content area */}
       <div style={{ 

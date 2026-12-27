@@ -30,6 +30,9 @@ export interface Settings {
   show_todo_badge?: boolean;
   enable_auto_github_sync?: boolean;
   auto_github_sync_interval_hours?: number; // in hours, default 12
+  storage_mode?: 'local' | 'supabase';
+  supabase_url?: string;
+  supabase_key?: string;
 }
 
 const DEFAULT_SETTINGS: Settings = {
@@ -62,6 +65,9 @@ const DEFAULT_SETTINGS: Settings = {
   show_todo_badge: true,
   enable_auto_github_sync: false,
   auto_github_sync_interval_hours: 12,
+  storage_mode: 'supabase',
+  supabase_url: 'https://dymaevswojoerybidzbk.supabase.co',
+  supabase_key: 'sb_publishable__w2idgZvwLJHsWCS_RmSzQ_rM27eBYm',
 };
 
 // Mock fallback for tests/local web dev

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { HashRouter, Routes, Route } from 'react-router-dom';
 import { ConfigProvider, theme as antdTheme } from 'antd';
 import { subscribeToSettings } from './lib/settings';
+import { db } from './lib/db';
+import { syncSupabaseOnStartup } from './lib/supabase';
 import { MainLayout } from './components/MainLayout';
 import { Dashboard } from './pages/Dashboard';
 import { VocabularyManager } from './pages/VocabularyManager';
@@ -12,6 +14,7 @@ import { QuizPage } from './pages/QuizPage';
 import { ListeningPage } from './pages/ListeningPage';
 import { PomodoroPage } from './pages/PomodoroPage';
 import { TodoPage } from './pages/TodoPage';
+import { SentenceStudioPage } from './pages/SentenceStudioPage';
 import { CompactView } from './components/CompactView';
 import './App.css';
 
@@ -192,6 +195,12 @@ function App() {
     return () => { unsubscribe(); };
   }, []);
 
+  useEffect(() => {
+    syncSupabaseOnStartup(db).catch((err) => {
+      console.warn('[Supabase] Startup sync skipped:', err);
+    });
+  }, []);
+
   const isDark = themeMode === 'dark' || (themeMode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
 
   useEffect(() => {
@@ -207,60 +216,61 @@ function App() {
       theme={{
         algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
         token: {
-          colorPrimary: '#0284c7',
-          colorPrimaryHover: '#0ea5e9',
-          colorSuccess: '#10b981',
-          colorWarning: '#f59e0b',
-          colorError: '#f43f5e',
-          colorInfo: '#0ea5e9',
-          fontFamily: "'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-          borderRadius: 10,
-          borderRadiusLG: 16,
-          colorBgContainer: isDark ? '#111827' : '#ffffff',
-          colorBgBase: isDark ? '#0b0f19' : '#f8fafc',
-          colorText: isDark ? '#f8fafc' : '#0f172a',
-          colorTextSecondary: isDark ? '#94a3b8' : '#475569',
-          colorBorder: isDark ? 'rgba(255, 255, 255, 0.1)' : '#e0f2fe',
-          colorBorderSecondary: isDark ? 'rgba(255, 255, 255, 0.06)' : '#f0f9ff',
+          colorPrimary: isDark ? '#21C7F5' : '#1E5BD6',
+          colorPrimaryHover: isDark ? '#5AD7FA' : '#0B1F6B',
+          colorSuccess: isDark ? '#34D399' : '#059669',
+          colorWarning: isDark ? '#FBBF24' : '#D97706',
+          colorError: isDark ? '#F87171' : '#DC2626',
+          colorInfo: isDark ? '#21C7F5' : '#1E5BD6',
+          fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif",
+          borderRadius: 8,
+          borderRadiusLG: 14,
+          colorBgContainer: isDark ? '#0B1742' : '#FFFFFF',
+          colorBgBase: isDark ? '#07102E' : '#F5F7FC',
+          colorText: isDark ? '#EEF3FF' : '#0A1430',
+          colorTextSecondary: isDark ? '#D8E2FF' : '#485081',
+          colorBorder: isDark ? 'rgba(216, 226, 255, 0.12)' : '#D9DEEC',
+          colorBorderSecondary: isDark ? 'rgba(216, 226, 255, 0.06)' : '#E8ECF6',
         },
         components: {
           Card: {
-            borderRadiusLG: 18,
-            colorBorderSecondary: isDark ? 'rgba(255, 255, 255, 0.08)' : '#e0f2fe',
+            borderRadiusLG: 16,
+            colorBorderSecondary: isDark ? 'rgba(216, 226, 255, 0.12)' : '#D9DEEC',
           },
           Button: {
             controlHeight: 34,
             controlHeightSM: 28,
             borderRadius: 8,
             borderRadiusSM: 6,
-            colorPrimary: '#0284c7',
+            colorPrimary: '#1E5BD6',
+            colorPrimaryHover: '#0B1F6B',
             fontWeight: 600,
           },
           Input: {
-            borderRadius: 10,
+            borderRadius: 8,
             controlHeight: 38,
           },
           Select: {
-            borderRadius: 10,
+            borderRadius: 8,
             controlHeight: 38,
           },
           Table: {
             headerBg: 'transparent',
-            headerColor: isDark ? '#94a3b8' : '#64748b',
-            borderRadiusLG: 14,
+            headerColor: isDark ? '#D8E2FF' : '#485081',
+            borderRadiusLG: 12,
           },
           Modal: {
-            borderRadiusLG: 20,
+            borderRadiusLG: 16,
           },
           Tag: {
-            borderRadius: 8,
+            borderRadius: 6,
           },
           Menu: {
-            itemBorderRadius: 10,
-            itemSelectedBg: isDark ? 'rgba(14, 165, 233, 0.18)' : 'rgba(14, 165, 233, 0.08)',
-            itemSelectedColor: isDark ? '#38bdf8' : '#0284c7',
-            itemHoverBg: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(14, 165, 233, 0.04)',
-            itemHoverColor: isDark ? '#f8fafc' : '#0f172a',
+            itemBorderRadius: 8,
+            itemSelectedBg: isDark ? 'rgba(33, 199, 245, 0.14)' : '#EAF1FF',
+            itemSelectedColor: isDark ? '#21C7F5' : '#1E5BD6',
+            itemHoverBg: isDark ? 'rgba(216, 226, 255, 0.06)' : '#EAF1FF',
+            itemHoverColor: isDark ? '#EEF3FF' : '#0B1F6B',
           }
         }
       }}
@@ -273,6 +283,7 @@ function App() {
             <Route path="/" element={<MainLayout />}>
               <Route index element={<Dashboard />} />
               <Route path="vocabulary" element={<VocabularyManager />} />
+              <Route path="writing-studio" element={<SentenceStudioPage />} />
               <Route path="grammar" element={<GrammarManager />} />
               <Route path="flashcards" element={<FlashcardReview />} />
               <Route path="quizzes" element={<QuizPage />} />

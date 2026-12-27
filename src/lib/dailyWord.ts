@@ -1,4 +1,5 @@
 import { db, type DailyWord } from './db';
+import { syncUpsertIfEnabled, toSupabaseDailyWord } from './supabase';
 import { generateDailyWordWithAI } from './translator';
 
 export interface CuratedWord {
@@ -238,6 +239,7 @@ export async function getOrGenerateDailyWord(
   // 5. Lưu vào IndexedDB cache
   try {
     await db.daily_words.put(finalDailyWord);
+    void syncUpsertIfEnabled('daily_words', [toSupabaseDailyWord(finalDailyWord)], 'date');
   } catch (err) {
     console.warn('Failed to cache daily word in IndexedDB:', err);
   }

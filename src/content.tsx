@@ -6,6 +6,7 @@ import { getSettings, isAIConfigured } from './lib/settings';
 import { PassiveHighlightManager } from './components/PassiveHighlightManager';
 import { WritingAssistantOverlay } from './components/WritingAssistantOverlay';
 import { FloatingPomodoroOverlay } from './components/FloatingPomodoroOverlay';
+import { BilingualReadingManager, extractReadablePageContent } from './components/BilingualReadingManager';
 import { hasRuntimeError, isExtensionContextValid } from './lib/extensionContext';
 import { GoogleDocsSelectionTracker } from './lib/googleDocsA11y';
 
@@ -23,6 +24,9 @@ const MAX_TRANSLATION_SELECTION_LENGTH = 5000;
 chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
   if (request.action === 'GET_GOOGLE_DOCS_PASTE_TIME') {
     sendResponse({ lastPasteAt: lastDocsPasteAt });
+  }
+  if (request.action === 'EXTRACT_PAGE_CONTENT') {
+    sendResponse({ ok: true, ...extractReadablePageContent(document) });
   }
 });
 
@@ -630,6 +634,7 @@ const ContentApp: React.FC = () => {
         payload: {
           word: selectedText,
           phonetic: phonetic,
+          partOfSpeech: partOfSpeech || undefined,
           meaning: meaning || selectedText,
           example: finalContext,
           contextSentence: finalContext,
@@ -1249,6 +1254,7 @@ function initRoot() {
       <ContentApp />
       <PassiveHighlightManager />
       <WritingAssistantOverlay />
+      <BilingualReadingManager />
       <FloatingPomodoroOverlay />
     </>
   );

@@ -141,6 +141,67 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
   // Local state for UI controls (Task Planner Tab)
   const [filterType, setFilterType] = useState<TodoFilterType>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPriority, setQuickPriority] = useState<'low' | 'medium' | 'high'>('medium');
+  const [quickDueMode, setQuickDueMode] = useState<'today' | 'tomorrow' | 'none'>('today');
+  const [quickAdding, setQuickAdding] = useState(false);
+
+  const getTomorrowDateString = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const handleQuickAddTodo = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!quickTitle.trim()) return;
+    setQuickAdding(true);
+    try {
+      const dueDate =
+        quickDueMode === 'today'
+          ? getTodayDateString()
+          : quickDueMode === 'tomorrow'
+            ? getTomorrowDateString()
+            : undefined;
+      await addTodo({
+        title: quickTitle.trim(),
+        priority: quickPriority,
+        dueDate,
+        tags: ['General'],
+      });
+      setQuickTitle('');
+      message.success(translate('todoAddSuccess', currentLang));
+    } catch {
+      message.error(currentLang === 'vi' ? 'Không thể thêm nhiệm vụ.' : 'Failed to add task.');
+    } finally {
+      setQuickAdding(false);
+    }
+  };
+
+  const handleMoveOverdueToToday = async (taskId?: string) => {
+    const today = getTodayDateString();
+    try {
+      if (taskId) {
+        await updateTodo(taskId, { dueDate: today });
+        message.success(currentLang === 'vi' ? 'Đã dời sang hôm nay.' : 'Moved to today.');
+        return;
+      }
+      const overdueItems = todos.filter(t => t.status === 'pending' && isDateOverdue(t.dueDate));
+      for (const item of overdueItems) {
+        await updateTodo(item.id, { dueDate: today });
+      }
+      message.success(
+        currentLang === 'vi'
+          ? `Đã dời ${overdueItems.length} việc quá hạn sang hôm nay.`
+          : `Moved ${overdueItems.length} overdue tasks to today.`
+      );
+    } catch {
+      message.error(currentLang === 'vi' ? 'Không thể cập nhật ngày hạn.' : 'Failed to reschedule.');
+    }
+  };
 
   // Modal edit/create state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -399,7 +460,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
               width: 38, 
               height: 38, 
               borderRadius: 12, 
-              background: 'linear-gradient(135deg, #0284c7 0%, #38bdf8 100%)', 
+              background: 'linear-gradient(135deg, #1E5BD6 0%, #21C7F5 100%)', 
               color: '#ffffff', 
               display: 'flex', 
               alignItems: 'center', 
@@ -431,7 +492,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
               borderRadius: 8,
               fontSize: 13,
               fontWeight: 600,
-              background: '#0284c7',
+              background: '#1E5BD6',
               border: 'none',
               boxShadow: '0 2px 6px rgba(2, 132, 199, 0.25)',
               display: 'inline-flex',
@@ -468,7 +529,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                   <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b' }}>
                     {translate('todoStatsTotal', currentLang)}
                   </span>
-                  <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(2, 132, 199, 0.1)', color: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(2, 132, 199, 0.1)', color: '#1E5BD6', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <Layers size={17} />
                   </div>
                 </div>
@@ -543,12 +604,12 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                   <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b' }}>
                     {translate('todoStatsToday', currentLang)}
                   </span>
-                  <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(14, 165, 233, 0.1)', color: '#0ea5e9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(14, 165, 233, 0.1)', color: '#1E5BD6', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <Calendar size={17} />
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', marginTop: 14 }}>
-                  <div style={{ fontSize: 32, fontWeight: 800, color: stats.dueToday > 0 ? '#0284c7' : (isDark ? '#f8fafc' : '#0f172a'), lineHeight: 1.1 }}>
+                  <div style={{ fontSize: 32, fontWeight: 800, color: stats.dueToday > 0 ? '#1E5BD6' : (isDark ? '#f8fafc' : '#0f172a'), lineHeight: 1.1 }}>
                     {stats.dueToday}
                   </div>
                   <div style={{ marginTop: 8, height: 32, display: 'flex', alignItems: 'center', fontSize: 12, color: isDark ? '#64748b' : '#94a3b8', lineHeight: 1.3 }}>
@@ -605,7 +666,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                       height: 34,
                       borderRadius: 10,
                       background: 'rgba(2, 132, 199, 0.12)',
-                      color: '#0284c7',
+                      color: '#1E5BD6',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center'
@@ -742,7 +803,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                                 <Button
                                   type="text"
                                   size="small"
-                                  icon={<Timer size={14} color="#0284c7" />}
+                                  icon={<Timer size={14} color="#1E5BD6" />}
                                   onClick={() => navigate('/pomodoro', { state: { taskTitle: todo.title } })}
                                   style={{ borderRadius: 6 }}
                                 />
@@ -831,7 +892,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                       style={{
                         borderRadius: 8,
                         fontWeight: 700,
-                        background: '#0284c7'
+                        background: '#1E5BD6'
                       }}
                     >
                       {translate('todoScratchpadConvertToTask', currentLang)}
@@ -846,7 +907,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
           <div style={{ marginBottom: 24 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Calendar size={18} color="#0284c7" />
+                <Calendar size={18} color="#1E5BD6" />
                 <h4 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
                   {translate('todoActivityHistoryTitle', currentLang)}
                 </h4>
@@ -880,8 +941,8 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                   <ActivityCalendar 
                     data={activityCalendarData} 
                     theme={{
-                      light: ['#f1f5f9', '#bae6fd', '#38bdf8', '#0284c7', '#0369a1'],
-                      dark: ['#1e293b', '#0369a1', '#0284c7', '#38bdf8', '#bae6fd'],
+                      light: ['#f1f5f9', '#bae6fd', '#21C7F5', '#1E5BD6', '#0369a1'],
+                      dark: ['#1e293b', '#0369a1', '#1E5BD6', '#21C7F5', '#bae6fd'],
                     }}
                     labels={{
                       totalCount: translate('todoActivitiesInPastYear', currentLang, { count: '{{count}}' }),
@@ -953,7 +1014,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
             <Col xs={24} md={8}>
               <div className="bento-card" style={{ padding: '20px 22px', height: '100%' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-                  <TagIcon size={16} color="#0284c7" />
+                  <TagIcon size={16} color="#1E5BD6" />
                   <h4 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
                     {translate('todoTagsDistribution', currentLang)}
                   </h4>
@@ -979,8 +1040,8 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                           fontSize: 12,
                           fontWeight: 600,
                           cursor: 'pointer',
-                          background: isDark ? 'rgba(14, 165, 233, 0.15)' : '#f0f9ff',
-                          color: '#0284c7',
+                          background: isDark ? 'rgba(14, 165, 233, 0.15)' : '#EAF1FF',
+                          color: '#1E5BD6',
                           border: isDark ? '1px solid rgba(14, 165, 233, 0.3)' : '1px solid #bae6fd'
                         }}
                       >
@@ -990,7 +1051,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                           borderRadius: 6,
                           fontSize: 10.5,
                           background: isDark ? 'rgba(255, 255, 255, 0.15)' : 'rgba(2, 132, 199, 0.15)',
-                          color: '#0284c7'
+                          color: '#1E5BD6'
                         }}>
                           {count}
                         </span>
@@ -1059,6 +1120,95 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
       {/* ========================================================================= */}
       {activeTab === 'tasks' && (
         <div style={{ animation: 'fadeIn 0.22s ease-in-out' }}>
+          {/* ⚡ Effortless Inline Quick-Add Bar (No Modal Needed) */}
+          <form
+            onSubmit={handleQuickAddTodo}
+            className="bento-card"
+            style={{
+              padding: '12px 16px',
+              marginBottom: 14,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Input
+              value={quickTitle}
+              onChange={(e) => setQuickTitle(e.target.value)}
+              placeholder={currentLang === 'vi' ? 'Thêm việc nhanh... (Nhấn Enter để lưu ngay)' : 'Quick add a task... (Press Enter to save)'}
+              prefix={<Plus size={15} color="var(--primary)" />}
+              style={{ flex: '1 1 260px', borderRadius: 8, height: 36 }}
+            />
+
+            <div style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+              {(
+                [
+                  { id: 'today', label: currentLang === 'vi' ? 'Hôm nay' : 'Today' },
+                  { id: 'tomorrow', label: currentLang === 'vi' ? 'Ngày mai' : 'Tomorrow' },
+                  { id: 'none', label: currentLang === 'vi' ? 'Không hạn' : 'No date' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setQuickDueMode(opt.id)}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 7,
+                    fontSize: 11.5,
+                    fontWeight: quickDueMode === opt.id ? 600 : 500,
+                    border: `1px solid ${quickDueMode === opt.id ? 'var(--primary)' : 'var(--surface-border)'}`,
+                    background: quickDueMode === opt.id ? 'var(--primary-light)' : 'var(--surface-card)',
+                    color: quickDueMode === opt.id ? 'var(--primary)' : 'var(--text-secondary)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <Select
+              size="small"
+              value={quickPriority}
+              onChange={setQuickPriority}
+              style={{ width: 110 }}
+              options={[
+                { value: 'high', label: currentLang === 'vi' ? 'Ưu tiên cao' : 'High' },
+                { value: 'medium', label: currentLang === 'vi' ? 'Trung bình' : 'Medium' },
+                { value: 'low', label: currentLang === 'vi' ? 'Thấp' : 'Low' },
+              ]}
+            />
+
+            <Button
+              type="primary"
+              htmlType="submit"
+              loading={quickAdding}
+              disabled={!quickTitle.trim()}
+              style={{ height: 34, borderRadius: 8, fontWeight: 600, padding: '0 14px' }}
+            >
+              {currentLang === 'vi' ? 'Thêm' : 'Add'}
+            </Button>
+
+            {stats.overdue > 0 && (
+              <Button
+                size="small"
+                onClick={() => handleMoveOverdueToToday()}
+                style={{
+                  height: 34,
+                  borderRadius: 8,
+                  fontSize: 12,
+                  fontWeight: 600,
+                  borderColor: 'var(--surface-border)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {currentLang === 'vi' ? `Dời ${stats.overdue} quá hạn → Hôm nay` : `Move ${stats.overdue} overdue → Today`}
+              </Button>
+            )}
+          </form>
+
           {/* 🔍 Filters & Search Bar */}
           <div 
             className="bento-card" 
@@ -1094,9 +1244,9 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                       fontSize: 12.5,
                       fontWeight: isActive ? 700 : 500,
                       cursor: 'pointer',
-                      border: isActive ? '1px solid #0284c7' : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #e2e8f0'),
+                      border: isActive ? '1px solid #1E5BD6' : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #e2e8f0'),
                       background: isActive 
-                        ? '#0284c7' 
+                        ? '#1E5BD6' 
                         : (isDark ? 'rgba(255, 255, 255, 0.03)' : '#ffffff'),
                       color: isActive ? '#ffffff' : (isDark ? '#94a3b8' : '#64748b'),
                       transition: 'all 0.15s ease',
@@ -1128,7 +1278,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={translate('todoSearchPlaceholder', currentLang)}
-                prefix={<Search size={14} color={isDark ? '#38bdf8' : '#0284c7'} style={{ marginRight: 6 }} />}
+                prefix={<Search size={14} color={isDark ? '#21C7F5' : '#1E5BD6'} style={{ marginRight: 6 }} />}
                 allowClear
                 style={{ 
                   borderRadius: 20,
@@ -1163,7 +1313,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                   height: 56, 
                   borderRadius: 16, 
                   background: 'rgba(2, 132, 199, 0.1)', 
-                  color: '#0284c7', 
+                  color: '#1E5BD6', 
                   display: 'flex', 
                   alignItems: 'center', 
                   justifyContent: 'center' 
@@ -1188,7 +1338,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
                     borderRadius: 8,
                     fontSize: 13,
                     fontWeight: 600,
-                    background: '#0284c7'
+                    background: '#1E5BD6'
                   }}
                 >
                   {translate('addTodoBtn', currentLang)}
@@ -1354,13 +1504,32 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
 
                     {/* Right: Actions */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {isOverdue && (
+                        <Button
+                          size="small"
+                          type="text"
+                          onClick={() => handleMoveOverdueToToday(todo.id)}
+                          style={{
+                            borderRadius: 7,
+                            fontSize: 11.5,
+                            fontWeight: 600,
+                            color: 'var(--primary)',
+                            background: 'var(--primary-light)',
+                            height: 28,
+                            padding: '0 9px',
+                          }}
+                        >
+                          {currentLang === 'vi' ? '→ Hôm nay' : '→ Today'}
+                        </Button>
+                      )}
+
                       {/* Start Pomodoro for task */}
                       {!isCompleted && (
                         <Tooltip title={translate('todoStartPomodoro', currentLang)}>
                           <Button
                             type="text"
                             size="small"
-                            icon={<Timer size={15} color="#0284c7" />}
+                            icon={<Timer size={15} color="#1E5BD6" />}
                             onClick={() => navigate('/pomodoro', { state: { taskTitle: todo.title } })}
                             style={{
                               borderRadius: 8,
@@ -1434,7 +1603,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
         confirmLoading={modalLoading}
         okText={currentLang === 'vi' ? 'Lưu nhiệm vụ' : 'Save Task'}
         cancelText={currentLang === 'vi' ? 'Hủy' : 'Cancel'}
-        okButtonProps={{ style: { borderRadius: 8, background: '#0284c7' } }}
+        okButtonProps={{ style: { borderRadius: 8, background: '#1E5BD6' } }}
         cancelButtonProps={{ style: { borderRadius: 8 } }}
         width={540}
       >
@@ -1443,7 +1612,7 @@ export const TodoPage: React.FC<TodoPageProps> = ({ defaultTab }) => {
           {!editingTodo && (
             <div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b', marginBottom: 6 }}>
-                <Sparkles size={12} color="#0284c7" /> {translate('todoStudyPresets', currentLang)}:
+                <Sparkles size={12} color="#1E5BD6" /> {translate('todoStudyPresets', currentLang)}:
               </label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {STUDY_PRESETS.map((preset, idx) => (

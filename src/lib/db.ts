@@ -1,11 +1,19 @@
 import Dexie from 'dexie';
 import type { Table } from 'dexie';
 import { getSettings } from './settings';
+import {
+  syncDeleteIfEnabled,
+  syncUpsertIfEnabled,
+  toSupabaseGrammarNote,
+  toSupabaseReviewHistory,
+  toSupabaseWord,
+} from './supabase';
 
 export interface Word {
   id: string;
   word: string;
   phonetic?: string;
+  partOfSpeech?: string;
   meaning: string;
   example: string;
   tags: string[];
@@ -94,12 +102,35 @@ export interface DailyWord {
   createdAt: string;
 }
 
+export type WritingMistakeCategory =
+  | 'grammar'
+  | 'vocabulary'
+  | 'collocation'
+  | 'preposition'
+  | 'tone'
+  | 'spelling';
+
+export interface WritingMistake {
+  id: string;
+  original: string;
+  replacement: string;
+  reason: string;
+  category: WritingMistakeCategory;
+  source: 'copilot' | 'sentence_studio';
+  exampleSentence?: string;
+  count: number;
+  resolved: boolean;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
 export class EnglishExtensionDB extends Dexie {
   words!: Table<Word, string>;
   grammar_notes!: Table<GrammarNote, string>;
   review_history!: Table<ReviewHistory, string>;
   todos!: Table<TodoItem, string>;
   daily_words!: Table<DailyWord, string>;
+  writing_mistakes!: Table<WritingMistake, string>;
 
   constructor() {
     super('EnglishExtensionDB');
@@ -131,6 +162,14 @@ export class EnglishExtensionDB extends Dexie {
       todos: 'id, title, status, priority, dueDate, reminderAt, createdAt, *tags',
       daily_words: 'date, word, level, createdAt'
     });
+    this.version(6).stores({
+      words: 'id, word, *tags, created_at, next_review, wrong_count, status',
+      review_history: 'id, word_id, reviewed_at, score',
+      grammar_notes: 'id, title, created_at',
+      todos: 'id, title, status, priority, dueDate, reminderAt, createdAt, *tags',
+      daily_words: 'date, word, level, createdAt',
+      writing_mistakes: 'id, category, source, resolved, count, lastSeenAt'
+    });
   }
 }
 
@@ -139,7 +178,7 @@ export const db = new EnglishExtensionDB();
 // --- Helper Functions for Words ---
 
 export type WordInput = Pick<Word, 'word' | 'meaning' | 'example' | 'tags'> &
-  Partial<Pick<Word, 'phonetic' | 'description' | 'contextSentence' | 'sourceUrl' | 'sourceTitle'>>;
+  Partial<Pick<Word, 'phonetic' | 'partOfSpeech' | 'description' | 'contextSentence' | 'sourceUrl' | 'sourceTitle'>>;
 
 const normalizeWord = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
 
@@ -156,6 +195,7 @@ function createWord(input: WordInput): Word {
     word: input.word.trim().replace(/\s+/g, ' '),
     meaning: input.meaning.trim(),
     phonetic: input.phonetic?.trim() || '',
+    partOfSpeech: input.partOfSpeech?.trim() || undefined,
     description: input.description?.trim() || '',
     example: input.example?.trim() || '',
     contextSentence: input.contextSentence?.trim() || input.example?.trim() || '',
@@ -180,6 +220,7 @@ export async function addWord(input: WordInput) {
     await db.words.add(newWord);
   });
   triggerAutoSync();
+  void syncUpsertIfEnabled('words', [toSupabaseWord(newWord)]);
   return newWord;
 }
 
@@ -211,6 +252,8 @@ export async function deleteWord(id: string) {
     await db.review_history.where('word_id').equals(id).delete();
   });
   triggerAutoSync();
+  void syncDeleteIfEnabled('words', 'id', id);
+  void syncDeleteIfEnabled('review_history', 'word_id', id);
 }
 
 export async function updateWord(id: string, updates: Partial<Omit<Word, 'id' | 'created_at'>>) {
@@ -224,6 +267,8 @@ export async function updateWord(id: string, updates: Partial<Omit<Word, 'id' | 
     await db.words.update(id, updates);
   });
   triggerAutoSync();
+  const updated = await db.words.get(id);
+  if (updated) void syncUpsertIfEnabled('words', [toSupabaseWord(updated)]);
 }
 
 export async function getLearningWords(): Promise<Word[]> {
@@ -238,6 +283,7 @@ export async function markWordMastered(id: string): Promise<void> {
 export async function importWords(inputs: WordInput[]): Promise<{ added: number; duplicates: number }> {
   let added = 0;
   let duplicates = 0;
+  let addedWords: Word[] = [];
   await db.transaction('rw', db.words, async () => {
     const existing = new Set((await db.words.toArray()).map(word => normalizeWord(word.word)));
     const pending: Word[] = [];
@@ -254,8 +300,12 @@ export async function importWords(inputs: WordInput[]): Promise<{ added: number;
       added++;
     }
     if (pending.length) await db.words.bulkAdd(pending);
+    addedWords = pending;
   });
-  if (added) triggerAutoSync();
+  if (added) {
+    triggerAutoSync();
+    void syncUpsertIfEnabled('words', addedWords.map(toSupabaseWord));
+  }
   return { added, duplicates };
 }
 
@@ -300,21 +350,26 @@ export async function updateWordReview(id: string, score: ReviewScore) {
     newStatus = 'mastered';
   }
 
+  const reviewRecord: ReviewHistory = {
+    id: crypto.randomUUID(),
+    word_id: id,
+    reviewed_at: new Date(),
+    score
+  };
+
   await db.transaction('rw', db.words, db.review_history, async () => {
     await db.words.update(id, {
       review_level: newLevel,
       next_review: nextReview,
       status: newStatus
     });
-    await db.review_history.add({
-      id: crypto.randomUUID(),
-      word_id: id,
-      reviewed_at: new Date(),
-      score
-    });
+    await db.review_history.add(reviewRecord);
   });
 
   triggerAutoSync();
+  const updated = await db.words.get(id);
+  if (updated) void syncUpsertIfEnabled('words', [toSupabaseWord(updated)]);
+  void syncUpsertIfEnabled('review_history', [toSupabaseReviewHistory(reviewRecord)]);
   return { oldStatus, newStatus };
 }
 
@@ -328,6 +383,8 @@ export async function incrementWrongCount(id: string) {
       next_review: new Date(Date.now() + getReviewIntervalMinutes(word.review_level, 'again') * 60_000)
     });
     triggerAutoSync();
+    const updated = await db.words.get(id);
+    if (updated) void syncUpsertIfEnabled('words', [toSupabaseWord(updated)]);
   }
 }
 
@@ -373,17 +430,133 @@ export async function addGrammarNote(note: Omit<GrammarNote, 'id' | 'created_at'
   };
   await db.grammar_notes.add(newNote);
   triggerAutoSync();
+  void syncUpsertIfEnabled('grammar_notes', [toSupabaseGrammarNote(newNote)]);
   return newNote;
 }
 
 export async function updateGrammarNote(id: string, note: Partial<Omit<GrammarNote, 'id' | 'created_at'>>) {
   await db.grammar_notes.update(id, note);
   triggerAutoSync();
+  const updated = await db.grammar_notes.get(id);
+  if (updated) void syncUpsertIfEnabled('grammar_notes', [toSupabaseGrammarNote(updated)]);
 }
 
 export async function deleteGrammarNote(id: string) {
   await db.grammar_notes.delete(id);
   triggerAutoSync();
+  void syncDeleteIfEnabled('grammar_notes', 'id', id);
+}
+
+// --- Helper Functions for Personal Writing Mistake Notebook ---
+
+export interface WritingMistakeInput {
+  original: string;
+  replacement: string;
+  reason: string;
+  category?: WritingMistakeCategory;
+  source?: WritingMistake['source'];
+  exampleSentence?: string;
+}
+
+const VALID_MISTAKE_CATEGORIES: WritingMistakeCategory[] = [
+  'grammar',
+  'vocabulary',
+  'collocation',
+  'preposition',
+  'tone',
+  'spelling',
+];
+
+function inferMistakeCategory(reason: string, category?: string): WritingMistakeCategory {
+  if (category && VALID_MISTAKE_CATEGORIES.includes(category as WritingMistakeCategory)) {
+    return category as WritingMistakeCategory;
+  }
+  const lower = (reason || '').toLowerCase();
+  if (lower.includes('giới từ') || lower.includes('preposition') || lower.includes('in/on/at')) return 'preposition';
+  if (lower.includes('collocation') || lower.includes('cụm từ') || lower.includes('đi với')) return 'collocation';
+  if (lower.includes('chính tả') || lower.includes('spelling') || lower.includes('typo')) return 'spelling';
+  if (lower.includes('trang trọng') || lower.includes('lịch sự') || lower.includes('tone') || lower.includes('tự nhiên')) return 'tone';
+  if (lower.includes('từ vựng') || lower.includes('word choice') || lower.includes('dùng từ')) return 'vocabulary';
+  return 'grammar';
+}
+
+function mistakeDedupKey(original: string, replacement: string): string {
+  return `${normalizeWord(original)}=>${normalizeWord(replacement)}`;
+}
+
+export async function logWritingMistakes(items: WritingMistakeInput[]): Promise<number> {
+  if (!Array.isArray(items) || items.length === 0) return 0;
+  const existing = await db.writing_mistakes.toArray();
+  const byKey = new Map<string, WritingMistake>();
+  for (const m of existing) {
+    byKey.set(mistakeDedupKey(m.original, m.replacement), m);
+  }
+
+  let savedCount = 0;
+  const now = new Date().toISOString();
+
+  for (const item of items) {
+    const original = (item.original || '').trim().replace(/\s+/g, ' ');
+    const replacement = (item.replacement || '').trim().replace(/\s+/g, ' ');
+    const reason = (item.reason || '').trim();
+    if (!original || !replacement || normalizeWord(original) === normalizeWord(replacement)) continue;
+
+    const key = mistakeDedupKey(original, replacement);
+    const match = byKey.get(key);
+    if (match) {
+      const updated: WritingMistake = {
+        ...match,
+        reason: reason || match.reason,
+        category: item.category ? inferMistakeCategory(reason, item.category) : match.category,
+        exampleSentence: item.exampleSentence?.trim() || match.exampleSentence,
+        count: (match.count || 1) + 1,
+        resolved: false,
+        lastSeenAt: now,
+      };
+      await db.writing_mistakes.put(updated);
+      byKey.set(key, updated);
+    } else {
+      const created: WritingMistake = {
+        id: crypto.randomUUID(),
+        original,
+        replacement,
+        reason: reason || 'Cải thiện diễn đạt tiếng Anh tự nhiên hơn.',
+        category: inferMistakeCategory(reason, item.category),
+        source: item.source || 'copilot',
+        exampleSentence: item.exampleSentence?.trim() || undefined,
+        count: 1,
+        resolved: false,
+        createdAt: now,
+        lastSeenAt: now,
+      };
+      await db.writing_mistakes.add(created);
+      byKey.set(key, created);
+    }
+    savedCount++;
+  }
+
+  return savedCount;
+}
+
+export async function getWritingMistakes(options?: { includeResolved?: boolean }): Promise<WritingMistake[]> {
+  const all = await db.writing_mistakes.toArray();
+  const filtered = options?.includeResolved ? all : all.filter(m => !m.resolved);
+  return filtered.sort((a, b) => {
+    if ((b.count || 1) !== (a.count || 1)) return (b.count || 1) - (a.count || 1);
+    return new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime();
+  });
+}
+
+export async function toggleMistakeResolved(id: string): Promise<WritingMistake | undefined> {
+  const existing = await db.writing_mistakes.get(id);
+  if (!existing) return undefined;
+  const updated: WritingMistake = { ...existing, resolved: !existing.resolved };
+  await db.writing_mistakes.put(updated);
+  return updated;
+}
+
+export async function deleteWritingMistake(id: string): Promise<void> {
+  await db.writing_mistakes.delete(id);
 }
 
 export async function triggerAutoSync() {

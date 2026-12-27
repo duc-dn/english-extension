@@ -396,7 +396,7 @@ export const GrammarManager: React.FC = () => {
           onClick={() => openStudio(record, false, activeSection === 'review')}
           style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
         >
-          <strong style={{ color: isDark ? '#38bdf8' : '#0284c7', fontSize: 15 }}>{text}</strong>
+          <strong style={{ color: isDark ? '#21C7F5' : '#1E5BD6', fontSize: 15 }}>{text}</strong>
         </div>
       ),
     },
@@ -464,7 +464,7 @@ export const GrammarManager: React.FC = () => {
             size="small"
             icon={<GraduationCap size={13} />}
             onClick={() => openStudio(record, false, activeSection === 'review')}
-            style={{ borderRadius: 6, fontWeight: 600, fontSize: 11, height: 26, background: '#0284c7' }}
+            style={{ borderRadius: 6, fontWeight: 600, fontSize: 11, height: 26, background: '#1E5BD6' }}
           >
             {translate('grammarPracticeNow', currentLang)}
           </Button>
@@ -781,7 +781,7 @@ export const GrammarManager: React.FC = () => {
                   style={{
                     borderRadius: 8,
                     fontWeight: 700,
-                    background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                    background: 'linear-gradient(135deg, #1E5BD6 0%, #0369a1 100%)',
                     border: 'none',
                     boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)'
                   }}
@@ -1254,7 +1254,7 @@ export const GrammarManager: React.FC = () => {
                         fontWeight: 700,
                         height: 32,
                         padding: '0 14px',
-                        background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                        background: 'linear-gradient(135deg, #1E5BD6 0%, #0369a1 100%)',
                         boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)'
                       }}
                     >
@@ -1559,7 +1559,7 @@ export const GrammarManager: React.FC = () => {
                       width: '100%',
                       minWidth: 0,
                       padding: '0 12px',
-                      background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
+                      background: 'linear-gradient(135deg, #1E5BD6 0%, #0369a1 100%)',
                       boxShadow: '0 2px 8px rgba(2, 132, 199, 0.25)'
                     }}
                   >

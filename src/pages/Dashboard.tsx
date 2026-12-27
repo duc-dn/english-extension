@@ -26,7 +26,8 @@ import {
   Check,
   Trophy,
   Compass,
-  Star
+  Star,
+  PenTool
 } from 'lucide-react';
 import { ActivityCalendar } from 'react-activity-calendar';
 import { db, getWordsToReview, getFrequentlyMissedWords, getMasteryStats, addWord, type Word, type DailyWord } from '../lib/db';
@@ -36,7 +37,7 @@ import { translate } from '../lib/localization';
 import { getAIDailyInsight, type AIDailyInsight } from '../lib/translator';
 import { getTodayPomodoroStats } from '../lib/pomodoro';
 import { playAudio, playTaskCompleteChime } from '../lib/audio';
-import { addTodo, toggleTodoStatus, isDateToday, isDateOverdue, getTodayDateString } from '../lib/todo';
+import { addTodo, updateTodo, toggleTodoStatus, isDateToday, isDateOverdue, getTodayDateString } from '../lib/todo';
 import { GeometricBackground } from '../components/GeometricBackground';
 
 const { Title } = Typography;
@@ -118,6 +119,15 @@ export const Dashboard: React.FC = () => {
       }
     } catch {
       message.error('Lỗi khi cập nhật trạng thái');
+    }
+  };
+
+  const handleMoveTaskToToday = async (id: string) => {
+    try {
+      await updateTodo(id, { dueDate: todayDateStr });
+      message.success(currentLang === 'vi' ? 'Đã dời sang hôm nay' : 'Moved to today');
+    } catch {
+      message.error('Lỗi khi cập nhật ngày hạn');
     }
   };
 
@@ -311,18 +321,16 @@ export const Dashboard: React.FC = () => {
   return (
     <div style={{ animation: 'fadeIn 0.35s ease', display: 'flex', flexDirection: 'column', gap: 24, paddingBottom: 36 }}>
       
-      {/* 🚀 Dynamic Hero Banner (Gamified Command Center) */}
+      {/* Editorial Studio Hero Banner */}
       <div 
-        className="bento-card"
+        className="bento-card studio-card"
         style={{
           position: 'relative',
           overflow: 'hidden',
-          padding: '28px 32px',
-          background: isDark
-            ? 'linear-gradient(135deg, rgba(30, 41, 59, 0.85) 0%, rgba(15, 23, 42, 0.95) 100%)'
-            : 'linear-gradient(135deg, #ffffff 0%, rgba(248, 250, 252, 0.95) 100%)',
-          border: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid rgba(226, 232, 240, 0.8)',
-          boxShadow: isDark ? '0 12px 36px rgba(0, 0, 0, 0.45)' : '0 6px 24px rgba(15, 23, 42, 0.05)',
+          padding: '26px 30px',
+          background: 'var(--surface-card)',
+          border: '1px solid var(--surface-border)',
+          boxShadow: 'var(--shadow-soft)',
         }}
       >
         <GeometricBackground isDark={isDark} variant="card" />
@@ -332,9 +340,9 @@ export const Dashboard: React.FC = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ 
                 fontSize: 12, 
-                fontWeight: 700, 
-                color: '#4f46e5', 
-                background: isDark ? 'rgba(99, 102, 241, 0.18)' : 'rgba(79, 70, 229, 0.08)',
+                fontWeight: 600, 
+                color: 'var(--primary)', 
+                background: 'var(--primary-light)',
                 padding: '3px 10px',
                 borderRadius: 8,
                 display: 'inline-flex',
@@ -394,8 +402,8 @@ export const Dashboard: React.FC = () => {
             </p>
           </div>
 
-          {/* Quick Action Navigation Buttons */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          {/* Quick Action Navigation Buttons — One Primary CTA + Calm Neutral Secondaries */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Button
               type="primary"
               icon={<Layers size={14} />}
@@ -407,10 +415,7 @@ export const Dashboard: React.FC = () => {
                 fontWeight: 600,
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 5,
-                background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
-                border: 'none',
-                boxShadow: '0 2px 8px rgba(79, 70, 229, 0.25)',
+                gap: 6,
                 padding: '0 14px'
               }}
             >
@@ -418,8 +423,28 @@ export const Dashboard: React.FC = () => {
             </Button>
 
             <Button
+              onClick={() => navigate('/writing-studio')}
+              icon={<PenTool size={14} color="var(--primary)" />}
+              style={{
+                height: 34,
+                borderRadius: 8,
+                fontSize: 13,
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                background: 'var(--surface-card)',
+                borderColor: 'var(--surface-border)',
+                color: 'var(--text-primary)',
+                padding: '0 14px'
+              }}
+            >
+              {currentLang === 'vi' ? 'Luyện viết câu' : 'Sentence Studio'}
+            </Button>
+
+            <Button
               onClick={() => navigate('/quizzes')}
-              icon={<CheckSquare size={14} color="#10b981" />}
+              icon={<CheckSquare size={14} color="var(--text-secondary)" />}
               style={{
                 height: 34,
                 borderRadius: 8,
@@ -428,9 +453,9 @@ export const Dashboard: React.FC = () => {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
-                background: isDark ? 'rgba(255, 255, 255, 0.06)' : '#ffffff',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#cbd5e1',
-                color: isDark ? '#f8fafc' : '#0f172a',
+                background: 'var(--surface-card)',
+                borderColor: 'var(--surface-border)',
+                color: 'var(--text-primary)',
                 padding: '0 14px'
               }}
             >
@@ -439,7 +464,7 @@ export const Dashboard: React.FC = () => {
 
             <Button
               onClick={() => navigate('/pomodoro')}
-              icon={<Timer size={14} color="#f43f5e" />}
+              icon={<Timer size={14} color="var(--text-secondary)" />}
               style={{
                 height: 34,
                 borderRadius: 8,
@@ -448,9 +473,9 @@ export const Dashboard: React.FC = () => {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
-                background: isDark ? 'rgba(255, 255, 255, 0.06)' : '#ffffff',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#cbd5e1',
-                color: isDark ? '#f8fafc' : '#0f172a',
+                background: 'var(--surface-card)',
+                borderColor: 'var(--surface-border)',
+                color: 'var(--text-primary)',
                 padding: '0 14px'
               }}
             >
@@ -459,7 +484,7 @@ export const Dashboard: React.FC = () => {
 
             <Button
               onClick={() => navigate('/vocabulary')}
-              icon={<PlusCircle size={14} color="#8b5cf6" />}
+              icon={<PlusCircle size={14} color="var(--text-secondary)" />}
               style={{
                 height: 34,
                 borderRadius: 8,
@@ -468,9 +493,9 @@ export const Dashboard: React.FC = () => {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
-                background: isDark ? 'rgba(255, 255, 255, 0.06)' : '#ffffff',
-                borderColor: isDark ? 'rgba(255, 255, 255, 0.12)' : '#cbd5e1',
-                color: isDark ? '#f8fafc' : '#0f172a',
+                background: 'var(--surface-card)',
+                borderColor: 'var(--surface-border)',
+                color: 'var(--text-primary)',
                 padding: '0 14px'
               }}
             >
@@ -493,39 +518,35 @@ export const Dashboard: React.FC = () => {
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              background: isDark 
-                ? 'linear-gradient(135deg, rgba(30, 41, 59, 0.7) 0%, rgba(15, 23, 42, 0.9) 100%)' 
-                : 'linear-gradient(135deg, rgba(255, 255, 255, 0.95) 0%, rgba(248, 250, 252, 0.95) 100%)',
-              border: isDark ? '1px solid rgba(139, 92, 246, 0.3)' : '1px solid rgba(139, 92, 246, 0.2)',
-              boxShadow: isDark ? '0 8px 24px rgba(0, 0, 0, 0.3)' : '0 4px 18px rgba(139, 92, 246, 0.06)',
+              background: 'var(--surface-card)',
+              border: '1px solid var(--surface-border)',
+              boxShadow: 'var(--shadow-xs)',
             }}
           >
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                 <span style={{ 
-                  background: 'linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)', 
-                  color: '#ffffff', 
+                  background: 'var(--primary-light)', 
+                  color: 'var(--primary)', 
                   padding: '4px 10px', 
                   borderRadius: 8, 
-                  fontSize: 11, 
-                  fontWeight: 800,
+                  fontSize: 11.5, 
+                  fontWeight: 700,
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 5,
-                  letterSpacing: '0.3px',
-                  boxShadow: '0 2px 8px rgba(139, 92, 246, 0.3)'
                 }}>
-                  <Star size={12} fill="#ffffff" /> {currentLang === 'vi' ? 'TỪ VỰNG TINH HOA HÔM NAY' : 'WORD OF THE DAY'}
+                  <Star size={12} /> {currentLang === 'vi' ? 'Từ vựng hôm nay' : 'Word of the Day'}
                 </span>
 
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   {isFromAI && (
-                    <Tag color="cyan" style={{ borderRadius: 10, fontWeight: 700, margin: 0, fontSize: 11 }}>
-                      ⚡ AI Generated
+                    <Tag style={{ borderRadius: 6, fontWeight: 600, margin: 0, fontSize: 11, background: 'var(--surface-subtle)', border: '1px solid var(--surface-border)', color: 'var(--text-secondary)' }}>
+                      AI Generated
                     </Tag>
                   )}
                   {dailyWord && (
-                    <Tag color="purple" style={{ borderRadius: 10, fontWeight: 700, margin: 0 }}>
+                    <Tag style={{ borderRadius: 6, fontWeight: 600, margin: 0, fontSize: 11, background: 'var(--primary-light)', border: 'none', color: 'var(--primary)' }}>
                       {dailyWord.level}
                     </Tag>
                   )}
@@ -543,29 +564,29 @@ export const Dashboard: React.FC = () => {
                     <h2 
                       className="font-lexical"
                       style={{ 
-                        fontSize: 32, 
-                        fontWeight: 800, 
+                        fontSize: 30, 
+                        fontWeight: 700, 
                         margin: 0, 
-                        color: isDark ? '#f8fafc' : '#0f172a',
-                        letterSpacing: '-0.3px'
+                        color: 'var(--text-primary)',
+                        letterSpacing: '-0.02em'
                       }}
                     >
                       {dailyWord.word}
                     </h2>
-                    <span style={{ fontSize: 15, color: '#8b5cf6', fontFamily: 'monospace', fontWeight: 600 }}>
+                    <span style={{ fontSize: 14, color: 'var(--primary)', fontFamily: 'monospace', fontWeight: 600 }}>
                       {dailyWord.phonetic}
                     </span>
-                    <span style={{ fontSize: 13, fontStyle: 'italic', color: isDark ? '#94a3b8' : '#64748b' }}>
+                    <span style={{ fontSize: 13, fontStyle: 'italic', color: 'var(--text-secondary)' }}>
                       ({dailyWord.partOfSpeech})
                     </span>
                     <Button
                       type="text"
                       size="small"
-                      icon={<Volume2 size={16} color="#8b5cf6" />}
+                      icon={<Volume2 size={15} color="var(--primary)" />}
                       onClick={() => playAudio(dailyWord.word)}
                       style={{
-                        background: isDark ? 'rgba(139, 92, 246, 0.15)' : 'rgba(139, 92, 246, 0.08)',
-                        borderRadius: 8,
+                        background: 'var(--surface-subtle)',
+                        borderRadius: 7,
                         height: 28,
                         width: 28,
                         display: 'flex',
@@ -577,10 +598,10 @@ export const Dashboard: React.FC = () => {
                   </div>
 
                   {/* Vietnamese Meaning & Definition */}
-                  <div style={{ fontSize: 16, fontWeight: 700, color: isDark ? '#a5b4fc' : '#4338ca', marginBottom: 6 }}>
+                  <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 6 }}>
                     {dailyWord.vietnamese}
                   </div>
-                  <p style={{ fontSize: 13.5, color: isDark ? '#94a3b8' : '#475569', margin: '0 0 14px 0', lineHeight: 1.5 }}>
+                  <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', margin: '0 0 14px 0', lineHeight: 1.55 }}>
                     {dailyWord.definition}
                   </p>
 
@@ -590,12 +611,12 @@ export const Dashboard: React.FC = () => {
                     style={{ 
                       fontSize: 14, 
                       fontStyle: 'italic', 
-                      color: isDark ? '#e2e8f0' : '#1e293b', 
+                      color: 'var(--text-primary)', 
                       padding: '10px 14px', 
-                      background: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(139, 92, 246, 0.04)', 
+                      background: 'var(--surface-subtle)', 
                       borderRadius: 10,
-                      borderLeft: '3px solid #8b5cf6',
-                      lineHeight: 1.5
+                      borderLeft: '3px solid var(--primary)',
+                      lineHeight: 1.55
                     }}
                   >
                     "{dailyWord.example}"
@@ -607,17 +628,17 @@ export const Dashboard: React.FC = () => {
             {/* Action Bar */}
             <div style={{ marginTop: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <Button
-                type="text"
                 size="small"
-                icon={<Sparkles size={14} color="#8b5cf6" />}
+                icon={<Sparkles size={13} color="var(--text-secondary)" />}
                 loading={isDailyWordLoading}
                 onClick={() => loadDailyWord(true)}
                 style={{
                   borderRadius: 8,
                   fontSize: 12.5,
                   fontWeight: 600,
-                  color: isDark ? '#c4b5fd' : '#7c3aed',
-                  background: isDark ? 'rgba(139, 92, 246, 0.12)' : 'rgba(139, 92, 246, 0.08)',
+                  color: 'var(--text-secondary)',
+                  background: 'var(--surface-card)',
+                  borderColor: 'var(--surface-border)',
                 }}
               >
                 {currentLang === 'vi' ? 'Đổi từ khác (AI)' : 'Regenerate (AI)'}
@@ -626,11 +647,11 @@ export const Dashboard: React.FC = () => {
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 {isWotdSaved ? (
                   <Button 
-                    icon={<Check size={14} color="#16a34a" />} 
+                    icon={<Check size={14} color="var(--accent-emerald)" />} 
                     disabled
-                    style={{ borderRadius: 8, height: 32, padding: '0 12px', fontSize: 13, fontWeight: 600, color: '#16a34a', borderColor: '#86efac' }}
+                    style={{ borderRadius: 8, height: 32, padding: '0 12px', fontSize: 13, fontWeight: 600 }}
                   >
-                    {currentLang === 'vi' ? 'Đã lưu trong kho từ ✓' : 'Saved in Vocabulary ✓'}
+                    {currentLang === 'vi' ? 'Đã lưu trong kho từ' : 'Saved in Vocabulary'}
                   </Button>
                 ) : (
                   <Button
@@ -641,12 +662,9 @@ export const Dashboard: React.FC = () => {
                     style={{
                       borderRadius: 8,
                       height: 32,
-                      padding: '0 12px',
+                      padding: '0 14px',
                       fontSize: 13,
                       fontWeight: 600,
-                      background: '#8b5cf6',
-                      border: 'none',
-                      boxShadow: '0 2px 6px rgba(139, 92, 246, 0.25)'
                     }}
                   >
                     {currentLang === 'vi' ? '+ Lưu từ này vào kho' : '+ Add to Vocabulary'}
@@ -667,28 +685,26 @@ export const Dashboard: React.FC = () => {
               display: 'flex',
               flexDirection: 'column',
               justifyContent: 'space-between',
-              background: isDark
-                ? 'linear-gradient(135deg, rgba(79, 70, 229, 0.12) 0%, rgba(139, 92, 246, 0.08) 100%)'
-                : 'linear-gradient(135deg, rgba(79, 70, 229, 0.04) 0%, rgba(139, 92, 246, 0.02) 100%)',
-              border: isDark ? '1px solid rgba(99, 102, 241, 0.25)' : '1px solid rgba(79, 70, 229, 0.15)',
-              boxShadow: isDark ? '0 8px 24px rgba(0, 0, 0, 0.3)' : '0 4px 16px rgba(79, 70, 229, 0.04)'
+              background: 'var(--surface-card)',
+              border: '1px solid var(--surface-border)',
+              boxShadow: 'var(--shadow-xs)'
             }}
           >
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
                 <span style={{ 
-                  background: 'linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%)', 
-                  color: '#ffffff', 
+                  background: 'var(--surface-subtle)', 
+                  color: 'var(--text-primary)', 
                   padding: '4px 10px', 
                   borderRadius: 8, 
+                  border: '1px solid var(--surface-border)',
                   display: 'inline-flex', 
                   alignItems: 'center', 
                   gap: 6, 
-                  fontSize: 11, 
-                  fontWeight: 700,
-                  boxShadow: '0 2px 8px rgba(79, 70, 229, 0.3)'
+                  fontSize: 11.5, 
+                  fontWeight: 600,
                 }}>
-                  <Sparkles size={12} color="#ffffff" /> AI Study Coach
+                  <Sparkles size={12} color="var(--primary)" /> AI Study Coach
                 </span>
 
                 <Button
@@ -700,48 +716,46 @@ export const Dashboard: React.FC = () => {
                   style={{ 
                     borderRadius: 8, 
                     fontSize: 12, 
-                    color: isDark ? '#a5b4fc' : '#4f46e5', 
+                    color: 'var(--text-secondary)', 
                     fontWeight: 600,
                     padding: '4px 10px',
                     height: 28,
-                    background: isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(79, 70, 229, 0.06)'
                   }}
                 >
                   {translate('aiCoachRefresh', currentLang)}
                 </Button>
               </div>
 
-              <div style={{ fontWeight: 800, fontSize: 16, color: isDark ? '#f8fafc' : '#1e293b', marginBottom: 8 }}>
+              <div style={{ fontWeight: 700, fontSize: 16, color: 'var(--text-primary)', marginBottom: 8 }}>
                 {translate('aiCoachTitle', currentLang)}
               </div>
 
               {isLoadingInsight ? (
                 <div style={{ padding: '24px 0', textAlign: 'center' }}>
                   <Spin size="small" />
-                  <div style={{ marginTop: 10, fontSize: 13, color: '#4f46e5', fontWeight: 500 }}>
+                  <div style={{ marginTop: 10, fontSize: 13, color: 'var(--text-secondary)', fontWeight: 500 }}>
                     {translate('aiCoachLoading', currentLang)}
                   </div>
                 </div>
               ) : aiInsight ? (
                 <div>
-                  <div style={{ fontWeight: 600, color: isDark ? '#e2e8f0' : '#334155', fontSize: 13.5, marginBottom: 6 }}>
+                  <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 13.5, marginBottom: 6 }}>
                     {aiInsight.greeting}
                   </div>
-                  <p style={{ margin: '0 0 12px 0', fontSize: 13, color: isDark ? '#cbd5e1' : '#475569', lineHeight: 1.6 }}>
-                    💡 <b>Mẹo:</b> {aiInsight.tip}
+                  <p style={{ margin: '0 0 12px 0', fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                    <b>Mẹo:</b> {aiInsight.tip}
                   </p>
                   
                   <div style={{ 
                     fontSize: 12, 
-                    color: isDark ? '#c7d2fe' : '#4338ca', 
-                    background: isDark ? 'rgba(99, 102, 241, 0.2)' : 'rgba(79, 70, 229, 0.1)', 
-                    padding: '6px 12px', 
+                    color: 'var(--primary)', 
+                    background: 'var(--primary-light)', 
+                    padding: '7px 12px', 
                     borderRadius: 8, 
-                    fontWeight: 700,
+                    fontWeight: 600,
                     marginBottom: 10,
-                    border: isDark ? '1px solid rgba(99, 102, 241, 0.3)' : '1px solid rgba(79, 70, 229, 0.15)'
                   }}>
-                    🎯 Trọng tâm: {aiInsight.recommendedFocus}
+                    Trọng tâm: {aiInsight.recommendedFocus}
                   </div>
 
                   {aiInsight.example && (
@@ -749,12 +763,12 @@ export const Dashboard: React.FC = () => {
                       className="font-lexical"
                       style={{ 
                         fontSize: 13, 
-                        color: isDark ? '#94a3b8' : '#475569', 
+                        color: 'var(--text-secondary)', 
                         fontStyle: 'italic',
-                        background: isDark ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.6)',
-                        padding: '6px 12px',
+                        background: 'var(--surface-subtle)',
+                        padding: '8px 12px',
                         borderRadius: 8,
-                        borderLeft: '3px solid #8b5cf6'
+                        borderLeft: '3px solid var(--primary)'
                       }}
                     >
                       "{aiInsight.example}"
@@ -762,8 +776,8 @@ export const Dashboard: React.FC = () => {
                   )}
                 </div>
               ) : (
-                <div style={{ padding: '16px 0', color: isDark ? '#94a3b8' : '#64748b', fontSize: 13 }}>
-                  <p style={{ margin: '0 0 12px 0', lineHeight: 1.5 }}>
+                <div style={{ padding: '14px 0', color: 'var(--text-secondary)', fontSize: 13 }}>
+                  <p style={{ margin: '0 0 14px 0', lineHeight: 1.55 }}>
                     {currentLang === 'vi' 
                       ? 'Huấn luyện viên AI sẽ phân tích các từ bạn hay quên và đưa ra lời khuyên cá nhân hóa mỗi ngày.' 
                       : 'AI Coach analyzes your learning patterns and provides personalized tips daily.'}
@@ -773,7 +787,7 @@ export const Dashboard: React.FC = () => {
                     size="small"
                     icon={<Sparkles size={13} />}
                     onClick={loadAIInsight}
-                    style={{ borderRadius: 8, fontWeight: 600, background: '#4f46e5' }}
+                    style={{ borderRadius: 8, fontWeight: 600 }}
                   >
                     {currentLang === 'vi' ? 'Nhận lời khuyên hôm nay' : 'Get Daily Advice'}
                   </Button>
@@ -784,7 +798,7 @@ export const Dashboard: React.FC = () => {
         </Col>
       </Row>
 
-      {/* 📊 4 Bento Metric Cards (Dual-tone & High Contrast) */}
+      {/* 4 Restrained Editorial Metric Cards */}
       <Row gutter={[16, 16]}>
         
         {/* Metric 1: Total Vocabulary */}
@@ -793,37 +807,37 @@ export const Dashboard: React.FC = () => {
             className="bento-card bento-card-interactive hover-lift"
             onClick={() => navigate('/vocabulary')}
             style={{ 
-              padding: '22px', 
+              padding: '20px 22px', 
               display: 'flex',
               flexDirection: 'column',
-              gap: 14,
-              border: isDark ? '1px solid rgba(99, 102, 241, 0.25)' : '1px solid rgba(79, 70, 229, 0.18)'
+              gap: 12,
+              border: '1px solid var(--surface-border)'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 {translate('totalVocab', currentLang)}
               </span>
               <div style={{ 
-                width: 38, 
-                height: 38, 
-                borderRadius: 10, 
-                background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)', 
-                color: '#ffffff', 
+                width: 34, 
+                height: 34, 
+                borderRadius: 9, 
+                background: 'var(--surface-subtle)', 
+                border: '1px solid var(--surface-border)',
+                color: 'var(--primary)', 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center',
-                boxShadow: '0 4px 12px rgba(79, 70, 229, 0.3)'
               }}>
-                <BookOpen size={18} />
+                <BookOpen size={16} />
               </div>
             </div>
             <div>
-              <div style={{ fontSize: 36, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a', letterSpacing: '-0.5px', lineHeight: 1.1 }}>
+              <div style={{ fontSize: 34, fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.03em', lineHeight: 1.1 }}>
                 {totalWords}
               </div>
-              <div style={{ fontSize: 12, color: isDark ? '#64748b' : '#94a3b8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                <TrendingUp size={13} color="#10b981" />
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
+                <TrendingUp size={13} color="var(--accent-emerald)" />
                 <span>{currentLang === 'vi' ? 'từ vựng đã lưu' : 'saved vocabulary'}</span>
               </div>
             </div>
@@ -836,50 +850,45 @@ export const Dashboard: React.FC = () => {
             className="bento-card bento-card-interactive hover-lift"
             onClick={() => navigate('/flashcards')}
             style={{ 
-              padding: '22px', 
+              padding: '20px 22px', 
               display: 'flex',
               flexDirection: 'column',
-              gap: 14,
-              border: wordsToReview > 0 
-                ? (isDark ? '1px solid rgba(245, 158, 11, 0.45)' : '1px solid rgba(245, 158, 11, 0.35)')
-                : (isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #e2e8f0'),
-              boxShadow: wordsToReview > 0 
-                ? (isDark ? '0 8px 24px rgba(245, 158, 11, 0.15)' : '0 4px 16px rgba(245, 158, 11, 0.1)')
-                : undefined
+              gap: 12,
+              border: '1px solid var(--surface-border)',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 {translate('dueToday', currentLang)}
               </span>
               <div style={{ 
-                width: 38, 
-                height: 38, 
-                borderRadius: 10, 
-                background: wordsToReview > 0 ? 'linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)' : (isDark ? '#334155' : '#e2e8f0'), 
-                color: wordsToReview > 0 ? '#ffffff' : (isDark ? '#94a3b8' : '#64748b'), 
+                width: 34, 
+                height: 34, 
+                borderRadius: 9, 
+                background: wordsToReview > 0 ? 'var(--accent-orange-light)' : 'var(--surface-subtle)', 
+                border: '1px solid var(--surface-border)',
+                color: wordsToReview > 0 ? 'var(--accent-orange)' : 'var(--text-secondary)', 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center',
-                boxShadow: wordsToReview > 0 ? '0 4px 12px rgba(245, 158, 11, 0.3)' : 'none'
               }}>
-                <Calendar size={18} />
+                <Calendar size={16} />
               </div>
             </div>
             <div>
               <div style={{ 
-                fontSize: 36, 
+                fontSize: 34, 
                 fontWeight: 800, 
-                color: wordsToReview > 0 ? '#f59e0b' : (isDark ? '#f8fafc' : '#0f172a'), 
-                letterSpacing: '-0.5px', 
+                color: wordsToReview > 0 ? 'var(--accent-orange)' : 'var(--text-primary)', 
+                letterSpacing: '-0.03em', 
                 lineHeight: 1.1 
               }}>
                 {wordsToReview}
               </div>
-              <div style={{ fontSize: 12, color: isDark ? '#64748b' : '#94a3b8', marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
                 {wordsToReview > 0 
-                  ? (currentLang === 'vi' ? '⚡ Cần ôn tập ngay hôm nay' : '⚡ Due for SRS review')
-                  : (currentLang === 'vi' ? 'Đã hoàn thành hôm nay ✓' : 'All caught up today ✓')}
+                  ? (currentLang === 'vi' ? 'Cần ôn tập hôm nay' : 'Due for SRS review')
+                  : (currentLang === 'vi' ? 'Đã hoàn thành hôm nay' : 'All caught up today')}
               </div>
             </div>
           </div>
@@ -890,36 +899,36 @@ export const Dashboard: React.FC = () => {
           <div 
             className="bento-card bento-card-interactive hover-lift"
             style={{ 
-              padding: '22px', 
+              padding: '20px 22px', 
               display: 'flex',
               flexDirection: 'column',
-              gap: 14,
-              border: isDark ? '1px solid rgba(16, 185, 129, 0.25)' : '1px solid rgba(16, 185, 129, 0.18)'
+              gap: 12,
+              border: '1px solid var(--surface-border)'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 {translate('streak', currentLang)}
               </span>
               <div style={{ 
-                width: 38, 
-                height: 38, 
-                borderRadius: 10, 
-                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)', 
-                color: '#ffffff', 
+                width: 34, 
+                height: 34, 
+                borderRadius: 9, 
+                background: 'var(--accent-emerald-light)', 
+                border: '1px solid var(--surface-border)',
+                color: 'var(--accent-emerald)', 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center',
-                boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
               }}>
-                <Flame size={18} />
+                <Flame size={16} />
               </div>
             </div>
             <div>
-              <div style={{ fontSize: 36, fontWeight: 800, color: '#10b981', letterSpacing: '-0.5px', lineHeight: 1.1 }}>
-                {streak} <span style={{ fontSize: 16, fontWeight: 600, color: isDark ? '#94a3b8' : '#64748b' }}>{translate('days', currentLang)}</span>
+              <div style={{ fontSize: 34, fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+                {streak} <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-secondary)' }}>{translate('days', currentLang)}</span>
               </div>
-              <div style={{ fontSize: 12, color: isDark ? '#64748b' : '#94a3b8', marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
                 {currentLang === 'vi' ? 'chuỗi ngày học liên tục' : 'consecutive active days'}
               </div>
             </div>
@@ -932,36 +941,36 @@ export const Dashboard: React.FC = () => {
             className="bento-card bento-card-interactive hover-lift"
             onClick={() => navigate('/pomodoro')}
             style={{ 
-              padding: '22px', 
+              padding: '20px 22px', 
               display: 'flex',
               flexDirection: 'column',
-              gap: 14,
-              border: isDark ? '1px solid rgba(2, 132, 199, 0.25)' : '1px solid rgba(2, 132, 199, 0.18)'
+              gap: 12,
+              border: '1px solid var(--surface-border)'
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 13, fontWeight: 700, color: isDark ? '#94a3b8' : '#64748b' }}>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 {translate('pomodoroStatsCardTitle', currentLang)}
               </span>
               <div style={{ 
-                width: 38, 
-                height: 38, 
-                borderRadius: 10, 
-                background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)', 
-                color: '#ffffff', 
+                width: 34, 
+                height: 34, 
+                borderRadius: 9, 
+                background: 'var(--surface-subtle)', 
+                border: '1px solid var(--surface-border)',
+                color: 'var(--primary)', 
                 display: 'flex', 
                 alignItems: 'center', 
                 justifyContent: 'center',
-                boxShadow: '0 4px 12px rgba(2, 132, 199, 0.3)'
               }}>
-                <Timer size={18} />
+                <Timer size={16} />
               </div>
             </div>
             <div>
-              <div style={{ fontSize: 36, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a', letterSpacing: '-0.5px', lineHeight: 1.1 }}>
-                {pomodoroStats.completedSessions} <span style={{ fontSize: 16, fontWeight: 600, color: isDark ? '#94a3b8' : '#64748b' }}>{currentLang === 'vi' ? 'phiên' : 'sessions'}</span>
+              <div style={{ fontSize: 34, fontWeight: 800, color: 'var(--text-primary)', letterSpacing: '-0.03em', lineHeight: 1.1 }}>
+                {pomodoroStats.completedSessions} <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--text-secondary)' }}>{currentLang === 'vi' ? 'phiên' : 'sessions'}</span>
               </div>
-              <div style={{ fontSize: 12, color: isDark ? '#64748b' : '#94a3b8', marginTop: 4 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
                 {pomodoroStats.totalMinutes} {currentLang === 'vi' ? 'phút tập trung sâu hôm nay' : 'focused minutes today'}
               </div>
             </div>
@@ -1081,7 +1090,7 @@ export const Dashboard: React.FC = () => {
                     display: 'flex', 
                     alignItems: 'center', 
                     justifyContent: 'center',
-                    color: '#0284c7' 
+                    color: '#1E5BD6' 
                   }}>
                     <CheckSquare size={18} />
                   </div>
@@ -1109,7 +1118,7 @@ export const Dashboard: React.FC = () => {
                     type="link"
                     size="small"
                     onClick={() => navigate('/todos')}
-                    style={{ fontWeight: 600, color: '#0284c7', padding: '0 4px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 2 }}
+                    style={{ fontWeight: 600, color: '#1E5BD6', padding: '0 4px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 2 }}
                   >
                     {translate('todoViewAll', currentLang)} <ArrowRight size={12} />
                   </Button>
@@ -1180,9 +1189,23 @@ export const Dashboard: React.FC = () => {
                             </span>
                           )}
                           {isTaskOverdue && (
-                            <span style={{ fontSize: 10, fontWeight: 700, color: '#ef4444' }}>
-                              {translate('todoFilterOverdue', currentLang)}
-                            </span>
+                            <Button
+                              size="small"
+                              type="text"
+                              onClick={() => handleMoveTaskToToday(task.id)}
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 600,
+                                color: 'var(--primary)',
+                                background: 'var(--primary-light)',
+                                borderRadius: 6,
+                                height: 22,
+                                padding: '0 7px',
+                              }}
+                              title={currentLang === 'vi' ? 'Dời hạn sang hôm nay' : 'Move due date to today'}
+                            >
+                              {currentLang === 'vi' ? '→ Hôm nay' : '→ Today'}
+                            </Button>
                           )}
                         </div>
                       </div>
@@ -1198,7 +1221,7 @@ export const Dashboard: React.FC = () => {
                 value={dashboardQuickTask}
                 onChange={(e) => setDashboardQuickTask(e.target.value)}
                 placeholder={currentLang === 'vi' ? 'Thêm nhanh việc hôm nay...' : 'Quick add task for today...'}
-                prefix={<Plus size={14} color="#0284c7" />}
+                prefix={<Plus size={14} color="#1E5BD6" />}
                 size="small"
                 disabled={quickTaskLoading}
                 style={{ borderRadius: 8, height: 32 }}
@@ -1235,7 +1258,7 @@ export const Dashboard: React.FC = () => {
               style={{ padding: 18 }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div style={{ padding: 10, background: isDark ? 'rgba(59, 130, 246, 0.18)' : '#eff6ff', borderRadius: 10, display: 'flex', alignItems: 'center' }}>
+                <div style={{ padding: 10, background: isDark ? 'rgba(59, 130, 246, 0.18)' : '#EAF1FF', borderRadius: 10, display: 'flex', alignItems: 'center' }}>
                   <BookOpen size={20} color="#3b82f6" />
                 </div>
                 <div>
